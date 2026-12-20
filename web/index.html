@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xPLP: explaining queries in probabilistic logic programs</title>
+<!-- Increase ?v=N below when style.css or app.js change, so that browsers do not use old cached copies. -->
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=4">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>xPLP</h1>
+    <p class="subtitle">Explaining queries in probabilistic logic programs (LPADs)
+      with negation, using SLPDNF-resolution and choice expressions.</p>
+  </div>
+  <div id="status" class="status busy">Loading SWI-Prolog&hellip;</div>
+</header>
+
+<main>
+  <section class="panel" id="program-panel">
+    <div class="panel-head">
+      <h2>Program</h2>
+      <label class="examples">Example
+        <select id="examples"></select>
+      </label>
+    </div>
+    <textarea id="program" spellcheck="false" autocapitalize="off" autocomplete="off"
+              aria-label="Program"></textarea>
+    <div class="actions">
+      <button id="load" disabled>Load program</button>
+      <span id="load-state" class="muted"></span>
+    </div>
+    <div id="program-messages"></div>
+    <details id="clauses-box" hidden>
+      <summary>Loaded clauses</summary>
+      <pre id="clauses"></pre>
+    </details>
+    <details class="help">
+      <summary>Syntax</summary>
+      <div class="help-body">
+        <p>Probabilistic clauses use the usual LPAD syntax and are labeled c1, c2, &hellip;
+          in order of appearance; negation is written <code>\+</code>:</p>
+        <pre>covid(X):0.4 ; flu(X):0.3 :- contact(X,Y), covid(Y), \+ protected(X).
+vaccinated(X):0.8 :- person(X).
+protected(X) :- ffp2(X).</pre>
+        <p>Annotations (in comments) give the sentences of the explanations:</p>
+        <pre>%!read covid(A) as: "A has covid-19"
+%!read \+ ffp2(A) as: "A didn't wear an FFP2 mask"
+%!hide person/1</pre>
+      </div>
+    </details>
+  </section>
+
+  <section class="panel" id="query-panel">
+    <div class="panel-head">
+      <h2>Query</h2>
+    </div>
+    <form id="query-form" autocomplete="off">
+      <input id="query" type="text" placeholder="e.g., covid(p1)" aria-label="Query"
+             spellcheck="false" autocapitalize="off">
+      <button id="explain" type="submit" disabled>Explain</button>
+    </form>
+    <div id="suggestions" class="suggestions"></div>
+    <div id="query-messages"></div>
+    <div id="results"></div>
+  </section>
+</main>
+
+<footer>
+  Prototype. SWI-Prolog runs in your browser (WebAssembly): programs and
+  queries are not sent to any server.
+</footer>
+
+<script src="swipl/swipl-web.js"></script>
+<script src="app.js?v=4"></script>
+</body>
+</html>

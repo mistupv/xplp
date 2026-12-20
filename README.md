@@ -1,2 +1,407 @@
-# xplp
-Explanation generator for probabilistic logic programs
+# xPLP: explaining queries in probabilistic logic programs
+
+xPLP explains the answers to queries in probabilistic logic programs (LPADs) with
+negation. It implements SLPDNF-resolution and the algebra of choice expressions of
+the paper "Explaining Explanations in Probabilistic Logic Programming: An Algebra
+of Choice Expressions" by Germán Vidal. This paper is an extended and revised
+version of "Explaining Explanations in Probabilistic Logic Programming", APLAS 2024,
+LNCS 15194, pp. 130–152 ([doi:10.1007/978-981-97-8943-6_7](https://doi.org/10.1007/978-981-97-8943-6_7)).
+
+The repository contains:
+
+- **A Prolog implementation** (`src/`, `tests/`, `examples/`) of SLPDNF-resolution in
+  SWI-Prolog. For each query, it computes the proofs with their choice expressions,
+  the explanations and the probability of the query, and shows the explanations as
+  AND-trees and in natural language.
+- **A web interface** (`web/`): a single web page that runs the Prolog
+  implementation in the browser (SWI-Prolog compiled to WebAssembly).
+- **A Lean 4 formalization** (`lean4/`) of the algebra of choice expressions
+  (Section 3.2 of the paper): the possible-world semantics of choice expressions,
+  the Boolean algebra of choice expressions, and the correctness of the
+  simplification function. The development contains no `sorry` and no `axiom`.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `paper/` | The paper (to be added) |
+| `src/` | Prolog implementation (SWI-Prolog) |
+| `tests/` | plunit tests of the Prolog implementation |
+| `examples/` | Example programs (LPADs) used by the tool, the web interface and the tests |
+| `web/` | Web interface |
+| `lean4/` | Lake project with the Lean 4 formalization (`lean4/XPLP/`) |
+
+## Prolog implementation (`src/`, `tests/`, `examples/`)
+
+The implementation follows Sections 3 and 4 of the paper. It needs SWI-Prolog 9 or
+later (it was tested with SWI-Prolog 9.0.4 and 10.0.2).
+
+### Files
+
+| File | Contents |
+|------|----------|
+| `src/lpad.pl` | Reads LPADs with the standard Prolog reader (`read_term/3`) and stores probabilistic and normal clauses. |
+| `src/sldnf.pl` | A standard SLDNF interpreter (vanilla meta-interpreter, leftmost selection rule). This is the starting point. |
+| `src/choice.pl` | Choice expressions (Section 3.2): `nf`, `red`, `simp`, `gamma`, `duals`, `mins`, the probability of a choice expression and `q` (Section 4). |
+| `src/slpdnf.pl` | SLPDNF-resolution (Section 3.3): proofs, `expl`, probabilities, printing of SLPDNF-trees and of proofs as AND-trees and in natural language (Section 4). |
+| `src/nlg.pl` | Sentences for natural language explanations, from the annotations of the program. |
+| `src/api.pl` | A JSON interface (`api_load/2`, `api_explain/2`), used by the web interface. |
+| `src/brute.pl` | A possible-worlds checker used for testing: it enumerates the worlds and compares them with SLPDNF (P(Q) and Theorem 3.17, world by world). |
+| `examples/covid_pos.pl` | Example 3.1 of the paper (no negation). |
+| `examples/covid.pl` | The running example (Examples 3.5 and 3.16). |
+| `examples/two_rules.pl` | The example of Section 4 that motivates the notation ¬_c a. |
+| `examples/covid_ann.pl` | The running example with annotations for natural language explanations. |
+| `examples/colors_ann.pl` | A clause with four alternatives, with annotations. |
+| `tests/run_tests.pl` | The tests (see [Tests](#tests)). |
+| `tests/random_lpad.pl` | Random programs and random choice expressions for the tests. |
+| `tests/alts.pl` | Clauses with 2, 3 and 4 alternatives, used to test `simp`. |
+
+### How to run
+
+From the root of the repository:
+
+```
+$ swipl src/slpdnf.pl
+?- load_lpad('examples/covid.pl').
+?- proofs(covid(p1)).        % proofs with their choice expressions and probabilities
+?- tree(covid(p1)).          % the SLPDNF-tree (main tree and subsidiary trees)
+?- explain(covid(p1)).       % proofs as AND-trees, from highest to lowest probability (Section 4)
+?- explain_nl(covid(p1)).    % the same, in natural language (needs annotations)
+?- print_expl(covid(p1)).    % expl_P(Q)
+?- prob(covid(p1), P).       % success probability
+?- list_lpad.                % the loaded program, with clause labels c1, c2, ...
+```
+
+Queries are Prolog conjunctions, possibly with negation (`\+ A`) and variables
+(e.g., `proofs(covid(X))`).
+
+Other predicates: `proofs(Q, Proofs)` (a list of `Answer-C` pairs), `expl(Q, K)`,
+`slpdnf_leaves(Q, Leaves)`, `explanations(Q, Expls, P)` (the explanations as
+data, used by `explain/1`, `explain_nl/1` and the web interface), and
+`load_lpad_string(Text)` (load a program given as a string).
+
+For the running example, `tree(covid(p1))` prints:
+
+```
+Main tree for covid(p1):
+covid(p1)
+├── [(c1,{X/p1},1)] pcr(p1)
+│   └── □   success, C = (c1,{X/p1},1)
+└── [pending choice] contact(p1,A), covid(A), ¬protected(p1)  {pending: (c2,{X/p1,Y/A},1)}
+    └── [(c2,{X/p1,Y/p2},1)] covid(p2), ¬protected(p1)
+        ├── [(c1,{X/p2},1)] pcr(p2), ¬protected(p1)
+        │   └── ¬protected(p1)
+        │       └── [T1: ¬(c3,{X/p1},1) ∧ ¬(c4,{X/p1},1) ∨ ¬(c3,{X/p1},1) ∧ (c5,{X/p1},1) ∧ ¬(c6,{X/p1},1)] □   success, C = ...
+        └── [pending choice] contact(p2,A), covid(A), ¬protected(p2), ¬protected(p1)  {pending: (c2,{X/p2,Y/A},1)}   failed
+
+Tree T1 for protected(p1):
+...
+```
+
+and `explain(covid(p1))` prints (cf. Figure 4 (b) of the paper):
+
+```
+Proof 2 (probability 0.147168):
+   covid(p1)
+      contact(p1,p2)
+      covid(p2)
+         pcr(p2)
+      ¬protected(p1)   ⇐  ¬ffp2(p1) ∧ ¬vaccinated(p1) ∨ ¬ffp2(p1) ∧ vulnerable(p1) ∧ ¬young(p1)
+
+P(covid(p1)) = 0.9147168
+```
+
+The JSON interface used by the web page can also be called from a terminal:
+
+```
+$ swipl src/api.pl
+?- read_file_to_string('examples/covid_ann.pl', T, []), api_load(T, J1), api_explain("covid(p1)", J2).
+```
+
+### Natural language explanations
+
+`explain_nl/1` prints the proofs of a query in natural language (cf. Figure 4 (c)
+of the paper), using annotations in the comments of the program:
+
+```
+%!read covid(A) as: "A has covid-19"
+%!read contact(A,B) as: "A had contact with B"
+%!read \+ ffp2(A) as: "A didn't wear an FFP2 mask"
+%!hide person/1
+```
+
+* `%!read p(A1,...,An) as: "..."` gives the sentence for p(t1,...,tn): each
+  variable Ai is replaced by ti wherever it occurs as a whole word.
+* `%!read \+ p(A1,...,An) as: "..."` (optional) gives the sentence for the
+  negated atom. Without it, the sentence is "it is not the case that ..."
+  followed by the positive sentence.
+* `%!hide p/n` (or `p/n, q/m, ...`) omits the literals of p/n from the
+  explanations (e.g., `person/1`). The AND-trees of `explain/1` are not
+  affected.
+* ¬_c a is read as "rule c did not conclude that ...". The `none`
+  alternative has no annotation: it is read as the negations of the other
+  heads of the clause.
+* Atoms without annotations are printed as they are.
+
+With `examples/covid_ann.pl`, `explain_nl(covid(p1))` prints:
+
+```
+Explanation 2 (probability 0.147168):
+   p1 has covid-19 because
+      p1 had contact with p2
+      and p2 has covid-19 because
+         the PCR test of p2 was positive
+      and p1 was not protected because
+         p1 didn't wear an FFP2 mask
+         and p1 was not vaccinated
+         or because
+         p1 didn't wear an FFP2 mask
+         and p1 is vulnerable
+         and p1 is not young
+```
+
+### Syntax of programs
+
+The usual LPAD syntax, which is valid Prolog syntax:
+
+```
+covid(X):0.4 ; flu(X):0.3 :- contact(X,Y), covid(Y), \+ protected(X).
+vaccinated(X):0.8 :- person(X).
+heads:0.5.                       % probabilistic fact
+protected(X) :- ffp2(X).         % normal clause
+```
+
+* Probabilistic clauses are labeled c1, c2, ... in order of appearance.
+* If the probabilities of a clause add up to less than 1, an extra
+  alternative (`none` in the paper) is added as the last one: for c1 above,
+  (c1,θ,2) is the `none` alternative.
+* A clause with a single head and probability 1 is a normal clause.
+* Negation is written `\+ A` (or `not(A)`). Predicates that are not defined
+  in the program but are Prolog built-in or library predicates (`=`, `\=`,
+  `is`, `<`, `member/2`, ...) are executed directly. Disjunctions and
+  if-then-else are not allowed in clause bodies.
+* An atomic choice (c_k,θ,i) is printed with θ given by the source names of
+  the clause variables, e.g., `(c2,{X/p1,Y/p2},1)`.
+
+### Correspondence with the paper
+
+* **Choice expressions.** `top`, `bot`, `ac(K,Vals,I)` (the atomic choice
+  (c_K,θ,i), where `Vals` are the values of the clause variables),
+  `neg(E)`, `and(E1,E2)`, `or(E1,E2)`.
+* **Simplification.** `simp(E) = render(nf(E))` exactly as in Definition 3.13
+  (choice literals, choice terms and choice DNFs, with `⊓`, `neg` and `red`).
+  A choice literal S is written as
+  (c,θ,i) if S = {(c,θ,i)}, as ¬(c,θ,i) if S is the complement of
+  {(c,θ,i)}, and as a disjunction otherwise. For clauses with two
+  alternatives whose second alternative is `none`, {(c,θ,2)} is written as
+  ¬(c,θ,1). This choice reproduces the labels of Figure 3.
+* **SLPDNF steps.** Derived atoms are resolved as in SLDNF. Probabilistic
+  atoms are resolved with each alternative of each probabilistic clause and
+  C' = simp(C ∧ (c,θ,i)). Steps with C' = ⊥ are pruned (`tree/1` shows them).
+  A ground negative literal ¬a builds the subsidiary tree for ⟨a,⊤⟩, with
+  successful leaves C1,...,Cn, and gives C_a = simp(¬(C1 ∨ ... ∨ Cn)) and
+  C' = simp(C ∧ C_a). When n = 0, C_a = ⊤. A nonground negative literal
+  flounders, and a warning is printed. Subsidiary trees are computed once
+  per atom and query.
+* **Lazy grounding.** An atomic choice must refer to a *ground* clause
+  cθ ∈ G(P). The paper assumes that the program is grounded in a
+  preprocessing stage (Section 3). As suggested in the paper, the
+  implementation grounds lazily instead. If the clause instance is not ground
+  after unifying the selected atom with its head (e.g., Y in c2 above), the
+  atomic choice is kept as pending and is added to C as soon as it becomes
+  ground (normally after a few more steps). Pending choices are never
+  selected. Since ∧ is commutative (up to ∼), this only changes the step
+  where the atomic choice is added. In Figure 3 it appears in the first
+  step because the paper resolves with ground instances directly.
+  For range-restricted programs, every pending choice eventually becomes
+  ground in successful derivations. Otherwise, a derivation may flounder,
+  and a warning is printed.
+* **Explanations.** `expl(Q, K)` computes
+  expl_P(Q) = mins(⋃ γ(C)) over the successful leaves. Here γ follows
+  Definition 3.7, with duals = mins(hits(ol(K))) (Definitions 3.3 and 3.4).
+  The hitting sets are generated keeping a partial set when it already hits
+  the next set: like `hits` in the paper, this does not produce all the
+  hitting sets, but it produces all the minimal ones.
+* **Probabilities.** P(C) is computed from the choice DNF of C by Shannon
+  expansion on the ground clauses. P(Q) = P(C1 ∨ ... ∨ Cn) for the
+  successful leaves. By Theorem 4.3, this is the probability of trc(C)
+  in trp(P), i.e., the same value computed with the transformation of
+  Definition 4.2 (e.g., 0.147168 and 0.9147168 for the running example).
+* **AND-trees.** `explain/1` follows Section 4: proofs are shown from
+  highest to lowest probability, and only negative literals ¬a are
+  labeled, with q(C_a). In q(C_a), a negated atomic choice ¬(c,θ,i) with
+  h_iθ = a is written as ¬_c a ("clause c does not select a"). For example,
+  the label of ¬vulnerable(p1) is ¬_c5 vulnerable(p1) ∨ young(p1). The
+  `none` alternative is written as the conjunction of the negated heads of
+  the clause, and its negation as their disjunction.
+
+### Options
+
+```
+?- set_slpdnf_option(merge, true).    % red also merges terms (see below); default false
+?- set_slpdnf_option(ascii, true).    % ASCII output (~, /\, \/); default false
+?- set_slpdnf_option(max_depth, N).   % maximum derivation length; default 10000
+```
+
+With `merge(true)`, `red` also replaces two choice terms that only differ
+in the choice literal for one ground clause, t ∪ {S1} and t ∪ {S2}, by
+t ∪ {S1 ∪ S2}.
+This is not part of the paper's definition, but it preserves (S1) and (S2)
+and gives simpler expressions. For example, (c,θ,1) ∨ (c,θ,2) becomes ⊤ for a
+clause with two alternatives, and ¬(c,θ,3) for one with three.
+
+### Tests
+
+From the root of the repository:
+
+```
+$ swipl tests/run_tests.pl
+```
+
+* `api`: the JSON interface (loading, explanations, syntax errors with their
+  position, warnings, limits).
+* `nl`: the natural language explanations (Figure 4 (c), hidden
+  predicates, ¬_c a, the `none` alternative, fallbacks and wrong
+  annotations).
+* `paper`: the probabilities and choice expressions of Examples 3.1, 3.5,
+  3.15 and 3.16, the labels of Figure 3, expl_P(Q), equation (c2) of
+  Section 4, the labels q(C_a) of the AND-trees in Section 4 (including
+  ¬_c a), and the order of the explanations.
+* `simp`: (S1), (S2) and ω_γ(C) = ⟦C⟧ (Lemmas 3.8 and 3.9) on 600 random
+  choice expressions (with and without `merge`). Each expression is
+  evaluated in every world.
+* `worlds`: SLPDNF against the enumeration of all the possible worlds, for
+  the examples and for 60 random acyclic programs. For each query, the test
+  checks P(Q) and Theorem 3.17 world by world.
+
+### Limitations
+
+* The program should be sound (e.g., stratified) and SLPDNF-trees must be
+  finite. A negative loop (an atom that depends negatively on itself) is
+  reported as an error. Derivations longer than `max_depth` are cut, with
+  a warning.
+* γ, `expl` and the probability computation are exponential in the worst
+  case. They are fine for small examples.
+* `brute.pl` only works for function-free programs with a small number of
+  relevant ground clauses.
+
+## Web interface (`web/`)
+
+A single web page to load a program and see the explanations of a query in
+natural language, as AND-trees, or as choice expressions. It is a thin layer on
+top of the Prolog implementation: the page runs SWI-Prolog in the browser
+(WebAssembly), loads the same files of `src/`, and calls the predicates of
+`src/api.pl` (`api_load/2` and `api_explain/2`), which return JSON.
+
+Nothing is computed on the server: programs and queries never leave the
+browser. The server only serves static files.
+
+| File | Contents |
+|------|----------|
+| `web/index.html`, `web/style.css` | The page. |
+| `web/app.js` | Starts the Prolog engine, loads `src/*.pl`, and displays the results of the API. |
+| `web/swipl/` | SWI-Prolog compiled to WebAssembly (`swipl-web.js`, `.wasm`, `.data`), from the npm package `swipl-wasm` 8.3.1 (SWI-Prolog 10.1.21), BSD-2 license (`LICENSE-swipl-wasm.txt`). |
+
+The Prolog files are fetched from `../src/` (see `SRC_DIR` and `MODULES` in
+`app.js`), and the examples from `../examples/` (see `EXAMPLES_DIR` and
+`EXAMPLES`).
+
+### Running it locally
+
+The page must be served over HTTP (browsers do not allow WebAssembly and
+`fetch` from `file://` URLs). From the root of the repository:
+
+```
+$ python3 -m http.server 8000
+```
+
+and open <http://localhost:8000/web/>. Changes in `src/*.pl` are picked up when
+the page is reloaded.
+
+### Deploying it
+
+Copy the folders `web/`, `src/` and `examples/` side by side to the web server,
+e.g.:
+
+```
+public_html/xplp/web/
+public_html/xplp/src/
+public_html/xplp/examples/
+```
+
+The page is then at `https://<server>/xplp/web/`. To use another layout, change
+`SRC_DIR` and `EXAMPLES_DIR` in `app.js`. Only `api.pl`, `lpad.pl`, `choice.pl`,
+`nlg.pl` and `slpdnf.pl` are needed from `src/`.
+
+The server should send `.wasm` files with the MIME type `application/wasm`
+(most servers already do; with Apache, add `AddType application/wasm .wasm`).
+
+### Limits
+
+Each request is limited to 10^8 inferences and derivations to 10000 steps
+(`api_inference_limit/1` in `api.pl` and `max_depth` in `slpdnf.pl`); at most
+100 explanations are shown. Computations run in the main thread of the
+browser, so the page does not respond while a query is being explained.
+
+### Updating the Prolog engine
+
+```
+$ npm install swipl-wasm@<version>
+$ cp node_modules/swipl-wasm/dist/swipl/swipl-web.{js,wasm,data} web/swipl/
+```
+
+After changing `web/app.js` or `web/style.css`, increase the number `?v=N` in
+`web/index.html`, so that browsers do not use old cached copies.
+
+## Lean 4 formalization (`lean4/`)
+
+The formalization covers the results of Section 3.2 of the paper. Atomic choices
+are abstracted as the elements of a finite type `AC`, with a function
+`key : AC → Key` that gives the ground clause cθ of an atomic choice (cθ,i). A
+composite choice is a `Finset AC`, and a world is a composite choice with exactly
+one atomic choice for each key (`World`). Each of the three files starts with a
+comment that relates its definitions and theorems to the paper.
+
+| Paper | File (`lean4/XPLP/`) | Main declarations |
+|---|---|---|
+| Duals (Definition 3.2), hitting sets (Definition 3.3) and duals(K) = mins(hits(K̄)) (Definition 3.4): both definitions of duals are equivalent | `ExplanationsDuals.lean` | `IsMinimalDual`, `IsInHits`, `IsInMins`, `IsInDuals2`, `duals_eq_duals2` |
+| Product ⊗ of sets of composite choices | `ChoiceAlgebra.lean` | `otimes`, `otimes_comm`, `otimes_assoc`, `otimes_union_left`, `otimes_union_right` |
+| Worlds of a set of composite choices, Lemma 3.8 | `ChoiceAlgebra.lean` | `worldsOf`, `worldsOf_empty`, `worldsOf_top`, `worldsOf_union`, `worldsOf_otimes`, `worldsOf_duals2`, `worldsOf_mins` |
+| Choice expressions (Definition 3.6) and γ (Definition 3.7) | `ChoiceAlgebra.lean` | `ChoiceExpr`, `sem` |
+| ⟦C⟧ and Lemma 3.9 | `ChoiceAlgebra.lean` | `exprWorlds`, `exprWorlds_bot`, `exprWorlds_top`, `exprWorlds_atom`, `exprWorlds_neg`, `exprWorlds_conj`, `exprWorlds_disj` |
+| Equivalence ∼ and Proposition 3.10 (congruence, Boolean algebra) | `ChoiceAlgebra.lean` | `ExprEquiv`, `ExprEquiv.neg`, `ExprEquiv.conj`, `ExprEquiv.disj`, the laws `assoc_disj`, …, `compl_conj`, `ChoiceQuot`, `ChoiceQuot.instBooleanAlgebra` |
+| Proposition 3.11 (double negation, De Morgan's laws) | `ChoiceAlgebra.lean` | `double_neg`, `demorgan_disj`, `demorgan_conj` |
+| Specification of the simplification function (Definition 3.12) | `Simplification.lean` | `IsSimplifier` |
+| Concrete simplification function (Definition 3.13) | `Simplification.lean` | `alts`, `nfConj`, `negTerm`, `nfNeg`, `red`, `nf`, `simplify` |
+| Proposition 3.14 | `Simplification.lean` | `simplify_sound` (S1), `simplify_detects_bot` (S2), `simplify_isSimplifier` |
+| Not in the paper: soundness of rewriting with simplification and DNF rules, at any position and modulo AC | `ChoiceAlgebra.lean` | `simp_sound`, `dnf_sound` |
+
+In `Simplification.lean`, a choice term is represented by the set of atomic choices
+it allows (see the comment at the beginning of the file). This only changes the
+syntax of the computed choice expressions, not the represented worlds.
+
+### Building
+
+The Lean development is a Lake project that depends on Mathlib. All versions are
+pinned: `lean-toolchain` fixes Lean 4.28.0, and `lake-manifest.json` fixes the
+exact commit of Mathlib and of each of its dependencies.
+
+1. Install [elan](https://github.com/leanprover/elan), the Lean version manager. It
+   installs the Lean version given in `lean-toolchain` automatically.
+2. Download the prebuilt Mathlib and build the project:
+
+```
+cd lean4
+lake exe cache get
+lake build
+```
+
+`lake exe cache get` downloads the precompiled Mathlib files (several GB on disk,
+in `lean4/.lake/`); without it, `lake build` compiles Mathlib from source, which
+takes hours.
+
+## License
+
+MIT (see `LICENSE`). The files in `web/swipl/` (SWI-Prolog compiled to
+WebAssembly) are distributed under the BSD-2 license (see
+`web/swipl/LICENSE-swipl-wasm.txt`).
