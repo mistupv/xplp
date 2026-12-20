@@ -52,6 +52,10 @@ later (it was tested with SWI-Prolog 9.0.4 and 10.0.2).
 | `examples/two_rules.pl` | The example of Section 4 that motivates the notation ¬_c a. |
 | `examples/covid_ann.pl` | The running example with annotations for natural language explanations. |
 | `examples/colors_ann.pl` | A clause with four alternatives, with annotations. |
+| `examples/alarm.pl` | Pearl's burglary alarm, from the ProbLog tutorial (ProbLog syntax), with annotations. |
+| `examples/smokers.pl` | Friends and smokers, from the ProbLog tutorial (ProbLog syntax), with annotations. |
+| `examples/loan.pl` | A toy model of loan decisions, with annotations. |
+| `examples/power_grid.pl` | A small power distribution network (explanations of outages), with annotations. |
 | `tests/run_tests.pl` | The tests (see [Tests](#tests)). |
 | `tests/random_lpad.pl` | Random programs and random choice expressions for the tests. |
 | `tests/alts.pl` | Clauses with 2, 3 and 4 alternatives, used to test `simp`. |
@@ -162,12 +166,14 @@ Explanation 2 (probability 0.147168):
 
 ### Syntax of programs
 
-The usual LPAD syntax, which is valid Prolog syntax:
+Probabilistic clauses can be written using either LPAD syntax (`h:p`) or
+ProbLog syntax (`p::h`), which can be mixed in the same program. Both are valid
+Prolog syntax (xPLP declares the operator `::`):
 
 ```
 covid(X):0.4 ; flu(X):0.3 :- contact(X,Y), covid(Y), \+ protected(X).
-vaccinated(X):0.8 :- person(X).
-heads:0.5.                       % probabilistic fact
+0.8::vaccinated(X) :- person(X). % ProbLog syntax
+heads:0.5.                       % probabilistic fact (or 0.5::heads.)
 protected(X) :- ffp2(X).         % normal clause
 ```
 
@@ -176,6 +182,9 @@ protected(X) :- ffp2(X).         % normal clause
   alternative (`none` in the paper) is added as the last one: for c1 above,
   (c1,θ,2) is the `none` alternative.
 * A clause with a single head and probability 1 is a normal clause.
+* ProbLog-specific constructs (`query/1` and `evidence/2` declarations,
+  flexible probabilities, learnable parameters, ...) are not supported;
+  `query/1` and `evidence/2` facts are read as ordinary facts.
 * Negation is written `\+ A` (or `not(A)`). Predicates that are not defined
   in the program but are Prolog built-in or library predicates (`=`, `\=`,
   `is`, `<`, `member/2`, ...) are executed directly. Disjunctions and

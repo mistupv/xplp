@@ -12,8 +12,8 @@
 <header class="top">
   <div>
     <h1>xPLP</h1>
-    <p class="subtitle">Explaining queries in probabilistic logic programs (LPADs)
-      with negation, using SLPDNF-resolution and choice expressions.</p>
+    <p class="subtitle">Explaining queries in probabilistic logic programs
+      using SLPDNF-resolution and choice expressions.</p>
   </div>
   <div id="status" class="status busy">Loading SWI-Prolog&hellip;</div>
 </header>
@@ -40,10 +40,12 @@
     <details class="help">
       <summary>Syntax</summary>
       <div class="help-body">
-        <p>Probabilistic clauses use the usual LPAD syntax and are labeled c1, c2, &hellip;
+        <p>Probabilistic clauses can be written using either LPAD syntax (<code>h:p</code>)
+          or ProbLog syntax (<code>p::h</code>), which can be mixed (ProbLog's <code>query/1</code>
+          and <code>evidence/2</code> are not supported). They are labeled c1, c2, &hellip;
           in order of appearance; negation is written <code>\+</code>:</p>
         <pre>covid(X):0.4 ; flu(X):0.3 :- contact(X,Y), covid(Y), \+ protected(X).
-vaccinated(X):0.8 :- person(X).
+0.8::vaccinated(X) :- person(X).
 protected(X) :- ffp2(X).</pre>
         <p>Annotations (in comments) give the sentences of the explanations:</p>
         <pre>%!read covid(A) as: "A has covid-19"

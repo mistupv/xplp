@@ -5,11 +5,13 @@
     programs (see README.md).
 
     The parser is the standard Prolog reader (read_term/3). Probabilistic
-    clauses use the usual LPAD syntax, which is already valid Prolog syntax
-    with the standard operators:
+    clauses can be written using either LPAD syntax or ProbLog syntax
+    (both can be mixed; the operator :: is declared below):
 
         h1:p1 ; ... ; hn:pn :- Body.        (n >= 1)
         h1:p1 ; ... ; hn:pn.                (probabilistic fact)
+        p1::h1 ; ... ; pn::hn :- Body.      (ProbLog syntax)
+        p1::h1 ; ... ; pn::hn.
 
     Normal clauses and facts are written as usual. Bodies are conjunctions
     of literals; negation is written \+ A (or not(A)). Atoms whose predicate
@@ -72,6 +74,8 @@
 :- use_module(library(lists)).
 :- use_module(library(apply)).
 :- use_module(library(readutil)).
+
+:- op(600, xfx, user:(::)).                 % ProbLog syntax: p::h
 
 :- dynamic rule/3, pc/5, pc_probs/3, defined/1, pc_counter/1,
            annotation/4, hidden/1.
@@ -221,6 +225,7 @@ add_clause(Head, Body, VN) :-
 
 %   prob_head(+Head, -HeadProbs): Head is an annotated disjunction.
 prob_head(H:P, [H-P]) :- !.
+prob_head(P::H, [H-P]) :- !.
 prob_head((A;B), HPs) :-
     prob_head(A, HA),
     prob_head(B, HB),

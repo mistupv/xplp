@@ -322,7 +322,13 @@ test(examples, [forall(member(Ex-Q,
           covid-(flu(p1), \+ vaccinated(p1)),
           covid-(\+ protected(p1), \+ young(p1)),
           covid-(person(p3), \+ covid(p3)),               % n = 0
-          two_rules-q, two_rules-a ]))]) :-
+          two_rules-q, two_rules-a,
+          alarm-calls(john), alarm-(\+ calls(mary)), alarm-alarm,
+          smokers-smokes(angelika), smokers-smokes(joris),
+          smokers-(\+ asthma(angelika)),
+          loan-approved(ann), loan-approved(bob), loan-(\+ approved(bob)),
+          power_grid-outage(h1), power_grid-outage(h2),
+          power_grid-powered(h1) ]))]) :-
     example(Ex),
     check_ok(Q).
 
