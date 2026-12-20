@@ -71,16 +71,37 @@
 :- dynamic option_value/2, sub_done/3, sub_running/1.
 
 option_value(max_depth, 10000).
+option_value(label_form, cases).
+option_value(label_context, true).
 
 %!  set_slpdnf_option(+Option, +Value)
 %
-%   Options: merge(Bool) and ascii(Bool) (see choice.pl), and
-%   max_depth(N), the maximum length of a derivation (default 10000).
+%   Options: merge(Bool) and ascii(Bool) (see choice.pl),
+%   max_depth(N), the maximum length of a derivation (default 10000), and
+%   (experimental) how the labels C_a of negative literals are presented
+%   in explanations:
+%     label_form(F)     duals (C_a as computed), irredundant (an irredundant
+%                       cover) or cases (a case split on the "context",
+%                       then an irredundant cover); see choice.pl.
+%                       Default: cases.
+%     label_context(B)  if true, each label is first simplified relative to
+%                       the rest of the proof (choice.pl, restrict/3).
+%                       Default: true.
 
 set_slpdnf_option(max_depth, N) :- !,
     must_be(positive_integer, N),
     retractall(option_value(max_depth, _)),
     assertz(option_value(max_depth, N)).
+set_slpdnf_option(label_form, F) :- !,
+    must_be(oneof([duals, irredundant, cases]), F),
+    retractall(option_value(label_form, _)),
+    assertz(option_value(label_form, F)).
+set_slpdnf_option(label_context, B) :- !,
+    must_be(boolean, B),
+    retractall(option_value(label_context, _)),
+    assertz(option_value(label_context, B)).
+set_slpdnf_option(nl_chance, V) :- !,
+    set_nl_option(chance, V).
 set_slpdnf_option(Opt, Val) :-
     set_choice_option(Opt, Val).
 
@@ -487,7 +508,9 @@ print_literal(neg(A)) :-
       NLTree list of nl(Sentence, Reasons), where Reasons is [] (no
              reasons), and(Nodes) (the sentence holds because all the Nodes
              hold) or or(Groups) (because, for some group, all its sentences
-             hold); hidden predicates are omitted;
+             hold; an empty group, always the last one, reads "or just by
+             chance"; a sentence but(S) reads "but S"); hidden predicates
+             are omitted;
       PQ     the probability of Query if it is ground, none otherwise.
 */
 
@@ -509,35 +532,58 @@ explanation(leaf(Q0, C, Tr0, Ids), expl(Answer, P, CS, AndTree, NLTree)) :-
     copy_term(Q0-Tr0, Q-Tr),
     numbervars(Q-Tr, 0, _, [singletons(false)]),
     format(string(Answer), "~p", [Q]),
-    maplist(and_node(Tr), Ids, AndTree),
+    proof_labels(Tr, Labels),
+    maplist(and_node(Tr, Labels), Ids, AndTree),
+    proof_cases(Tr, Labels, Cases),
     visible(Ids, Tr, Vis),
-    maplist(nl_node(Tr), Vis, NLTree).
+    maplist(nl_node(Tr, Labels-Cases), Vis, NLTree).
 
-and_node(Tr, Id, and(LS, Label, Kids)) :-
+and_node(Tr, Labels, Id, and(LS, Label, Kids)) :-
     memberchk(rs(Id, Lit, How, KidIds), Tr),
     with_output_to(string(LS), print_literal(Lit)),
-    (   How = neg(Ca, _)
+    (   How = neg(_, _)
     ->  Lit = neg(A),
+        memberchk(Id-Ca, Labels),
         q(Ca, A, QCa),
         ce_string(QCa, Label)
     ;   Label = none
     ),
-    maplist(and_node(Tr), KidIds, Kids).
+    maplist(and_node(Tr, Labels), KidIds, Kids).
 
-nl_node(Tr, Id, nl(S, Reasons)) :-
+nl_node(Tr, Labels-Cases, Id, nl(S, Reasons)) :-
     memberchk(rs(Id, Lit, How, Kids), Tr),
-    literal_sentence(Lit, S),
-    (   How = neg(Ca, _)
+    literal_sentence(Lit, S0),
+    (   How = neg(_, _)
     ->  Lit = neg(A),
-        q(Ca, A, QE),
-        label_groups(QE, Groups0),
-        exclude(==([]), Groups0, Groups),
-        maplist(maplist(item_sentence), Groups, SGroups),
-        (   SGroups == [] -> Reasons = [] ; Reasons = or(SGroups) )
-    ;   visible(Kids, Tr, Vis),
+        (   memberchk(Id-Cs, Cases)
+        ->  maplist(case_sentences(A), Cs, SGroups0),
+            exclude(==([]), SGroups0, SGroups1),
+            dedup(SGroups1, SGroups),
+            Chance = false
+        ;   memberchk(Id-Ca, Labels),
+            q(Ca, A, QE),
+            label_groups(QE, Groups0, Chance),
+            exclude(==([]), Groups0, Groups),
+            maplist(group_sentences, Groups, SGroups)
+        ),
+        %   an empty group at the end reads "or just by chance"
+        (   SGroups == [], Chance == true
+        ->  string_concat(S0, " (no reason other than chance)", S),
+            Reasons = []
+        ;   S = S0,
+            (   SGroups == []
+            ->  Reasons = []
+            ;   Chance == true
+            ->  append(SGroups, [[]], SGroups1),
+                Reasons = or(SGroups1)
+            ;   Reasons = or(SGroups)
+            )
+        )
+    ;   S = S0,
+        visible(Kids, Tr, Vis),
         (   Vis == []
         ->  Reasons = []
-        ;   maplist(nl_node(Tr), Vis, Nodes),
+        ;   maplist(nl_node(Tr, Labels-Cases), Vis, Nodes),
             Reasons = and(Nodes)
         )
     ).
@@ -546,6 +592,275 @@ visible(Ids, Tr, Vis) :-
     exclude([Id]>>( memberchk(rs(Id, Lit, _, _), Tr),
                     hidden_literal(Lit) ),
             Ids, Vis).
+
+%!  proof_labels(+Tr, -Labels)
+%
+%   Labels is a list Id-E with the label E of each negative literal of the
+%   proof with trace Tr, according to the options label_form and
+%   label_context. If label_context is true, the labels are processed in
+%   order; the context of each one is the conjunction of the atomic choices
+%   of the positive steps and the (current) labels of the other negative
+%   literals, so that the conjunction of all of them is not changed.
+
+proof_labels(Tr, Labels) :-
+    reverse(Tr, Steps),
+    findall(Id-Ca, member(rs(Id, neg(_), neg(Ca, _), _), Steps), Negs),
+    findall(AC, member(rs(_, pos(_), prob(AC), _), Steps), ACs),
+    option_value(label_form, Form),
+    option_value(label_context, Ctx),
+    (   Form == duals, Ctx == false
+    ->  Labels = Negs
+    ;   Ctx == true
+    ->  foldl(context_label(ACs), Negs, Negs, Negs1),
+        maplist(form_label(Form), Negs1, Labels)
+    ;   maplist([Id-Ca, Id-nf(T)]>>nf(Ca, T), Negs, Negs1),
+        maplist(form_label(Form), Negs1, Labels)
+    ).
+
+%   Negs0 holds the current labels: choice expressions, or choice DNFs
+%   (nf(T)) for those already restricted.
+context_label(ACs, Id-Ca, Negs0, Negs) :-
+    findall(E, ( member(Id1-L, Negs0), Id1 \== Id, label_expr(L, E) ), Es),
+    append(ACs, Es, CtxEs),
+    and_list(CtxEs, CtxE),
+    nf(CtxE, CtxT),
+    nf(Ca, T),
+    restrict(CtxT, T, T1),
+    selectchk(Id-_, Negs0, Rest),
+    Negs = [Id-nf(T1)|Rest].
+
+label_expr(nf(T), E) :- !, render(T, E).
+label_expr(E, E).
+
+form_label(Form, Id-L, Id-E) :-
+    (   L = nf(T) -> true ; nf(L, T) ),
+    (   Form == irredundant -> irredundant(T, T1)
+    ;   Form == cases -> cases(T, T1)
+    ;   T1 = T
+    ),
+    render(T1, E).
+
+%!  proof_cases(+Tr, +Labels, -Cases)
+%
+%   With option nl_chance(but), Cases is a list Id-Cs with the cases Cs of
+%   the label of each negative literal \+ a of the proof (see
+%   state_conditions/4). The labels are processed in order; the context of
+%   each one is the conjunction of the atomic choices of the positive steps
+%   and the (current) labels or cases of the other negative literals, so
+%   that the conjunction of all of them is not changed.
+
+proof_cases(Tr, Labels, Cases) :-
+    (   nl_chance(but)
+    ->  reverse(Tr, Steps),
+        findall(Id-A, member(rs(Id, neg(A), neg(_, _), _), Steps), Negs),
+        findall(AC, member(rs(_, pos(_), prob(AC), _), Steps), ACs),
+        findall(Id-E, ( member(Id-_, Negs), memberchk(Id-E, Labels) ), Cur0),
+        foldl(state_label(ACs), Negs, Cur0-[], _-Cases)
+    ;   Cases = []
+    ).
+
+state_label(ACs, Id-A, Cur0-Cases0, Cur-[Id-Cs|Cases0]) :-
+    findall(E, ( member(Id1-E, Cur0), Id1 \== Id ), Es),
+    append(ACs, Es, CtxEs),
+    and_list(CtxEs, CtxE),
+    nf(CtxE, Ctx),
+    memberchk(Id-L0, Cur0),
+    nf(L0, L),
+    state_conditions(A, Ctx, L, Cs),
+    cases_expr(Cs, CsE),
+    selectchk(Id-_, Cur0, Rest),
+    Cur = [Id-CsE|Rest].
+
+/*  Stating the conditions of the rules that did not trigger
+
+    In the label L of a negative literal \+ a, a negated atomic choice on a
+    ground clause c theta for a (with h_i theta = a, read ¬_c a) means that
+    c theta did not conclude a; when the body of c depends on probabilistic
+    choices, this is read as "but rule c did not trigger", which presupposes
+    that its conditions hold. state_conditions(+A, +Ctx, +L, -Cases)
+    rewrites the terms of L as a list of cases case(T, S), where S is a
+    list of ground clauses K-V whose conditions are stated: the worlds of a
+    case are [[T /\ B_1 /\ ... /\ B_n]], with B_i the choice DNF of the body
+    of the i-th clause of S, and [[Ctx /\ (Case_1 \/ ... \/ Case_m)]] =
+    [[Ctx /\ L]]. For each case and each such negated atomic choice whose
+    clause has not been considered yet:
+
+    (1) the case is split into the part where the body B of the clause holds
+        and the part where it does not;
+    (2) in the first part, the conditions are stated (the clause is added
+        to S), and the other choice literals of the case are removed as long
+        as the case still implies [[L]] (modulo Ctx);
+    (3) in the second part, the clause is irrelevant: its negated atomic
+        choice is removed (if the result still implies [[L]] modulo Ctx;
+        otherwise, it is kept but not considered again).
+
+    Finally, the cases that are inconsistent with Ctx or covered by the
+    other ones (modulo Ctx) are removed.
+*/
+
+state_conditions(A, Ctx, L, Cases) :-
+    findall(case(T, [], []), member(T, L), W0),
+    state_loop(W0, A, Ctx, L, [], Cases0),
+    prune_cases(Ctx, Cases0, Cases).
+
+state_loop([], _, _, _, Acc, Cases) :-
+    reverse(Acc, Cases).
+state_loop([case(T, S, Skip)|W], A, Ctx, L, Acc, Cases) :-
+    (   member(Lit, T),
+        Lit = Key-_,
+        \+ memberchk(Key, S),
+        \+ memberchk(Key, Skip),
+        trigger_literal(Lit, A)
+    ->  selectchk(Lit, T, R0),
+        body_dnf(Key, B),
+        %   (1)-(2): the body holds
+        S1 = [Key|S],
+        minimize_case(R0, Lit, S1, Ctx, L, R),
+        msort([Lit|R], T1),
+        New1 = [case(T1, S1, Skip)],
+        %   (1)-(3): the body does not hold
+        render(B, BE),
+        nf(neg(BE), NB),
+        findall(Case,
+                ( member(NBc, NB),
+                  term_conj(R0, NBc, T2),
+                  \+ has_empty_literal(T2),
+                  (   sound_case(T2, S, Ctx, L)
+                  ->  Case = case(T2, S, Skip)
+                  ;   term_conj([Lit], T2, T3),
+                      Case = case(T3, S, [Key|Skip])
+                  ) ),
+                New2),
+        append([New1, New2, W], W1),
+        state_loop(W1, A, Ctx, L, Acc, Cases)
+    ;   state_loop(W, A, Ctx, L, [case(T, S, Skip)|Acc], Cases)
+    ).
+
+%   Lit is a negated atomic choice ¬(c,theta,j) with h_j theta = A, where c
+%   is a rule whose body depends on probabilistic choices.
+trigger_literal((K-V)-Set, A) :-
+    \+ chance_clause(K),
+    pc_nalts(K, N),
+    numlist(1, N, All),
+    ord_subtract(All, Set, [J]),
+    pc(K, Vars0, Heads0, _, _),
+    copy_term(Vars0-Heads0, V-Heads),
+    nth1(J, Heads, H),
+    H == A.
+
+%   The choice DNF of the body of the ground clause K-V.
+body_dnf(K-V, B) :-
+    pc(K, Vars0, _, Body0, _),
+    copy_term(Vars0-Body0, V-Body),
+    (   Body == []
+    ->  B = [[]]
+    ;   maplist(lit_goal, Body, Gs),
+        and_goals(Gs, Q),
+        root_node(Q, Root),
+        findall(C, solve(Root, nd(_, _, C, _)), Cs),
+        or_list(Cs, E),
+        nf(E, B)
+    ).
+
+lit_goal(pos(X), X).
+lit_goal(neg(X), \+ X).
+
+and_goals([G], G) :- !.
+and_goals([G|Gs], (G, R)) :- and_goals(Gs, R).
+
+%   The choice DNF of the worlds of a case.
+case_dnf(T, S, D) :-
+    maplist(body_dnf, S, Bs),
+    maplist(render, Bs, BEs),
+    render([T], TE),
+    and_list([TE|BEs], E),
+    nf(E, D).
+
+%   [[Ctx /\ case]] ⊆ [[Ctx /\ L]]
+sound_case(T, S, Ctx, L) :-
+    case_dnf(T, S, D),
+    forall(( member(C, Ctx), member(K, D) ),
+           ( term_conj(C, K, CK),
+             ( has_empty_literal(CK) -> true ; covers(CK, L) ) )).
+
+minimize_case(R0, Lit, S, Ctx, L, R) :-
+    foldl(try_drop_lit(Lit, S, Ctx, L), R0, R0, R).
+
+try_drop_lit(Lit, S, Ctx, L, X, R0, R) :-
+    selectchk(X, R0, R1),
+    msort([Lit|R1], T),
+    (   sound_case(T, S, Ctx, L)
+    ->  R = R1
+    ;   R = R0
+    ).
+
+%   Remove the cases inconsistent with Ctx and those covered by the others
+%   (modulo Ctx), trying first the ones with fewer stated conditions.
+prune_cases(Ctx, Cases0, Cases) :-
+    maplist([case(T, S, _), case(T, S)]>>true, Cases0, Cases1),
+    sort(Cases1, Cases2),
+    include([case(T, S)]>>( case_dnf(T, S, D),
+                            member(C, Ctx), member(K, D),
+                            term_conj(C, K, CK),
+                            \+ has_empty_literal(CK) ), Cases2, Cases3),
+    map_list_to_pairs([case(T, S), N]>>length(S, N), Cases3, P),
+    keysort(P, PS),
+    pairs_values(PS, Order),
+    foldl(drop_covered_case(Ctx), Order, Cases3, Cases4),
+    %   keep the original order
+    include([X]>>memberchk(X, Cases4), Cases3, Cases5),
+    order_cases(Cases0, Cases5, Cases).
+
+order_cases(Cases0, Kept, Cases) :-
+    findall(case(T, S),
+            ( member(case(T, S, _), Cases0), memberchk(case(T, S), Kept) ),
+            Cs0),
+    dedup(Cs0, Cases).
+
+drop_covered_case(Ctx, Case, Cs0, Cs) :-
+    selectchk(Case, Cs0, Rest),
+    Case = case(T, S),
+    case_dnf(T, S, D),
+    findall(K, ( member(case(T1, S1), Rest), case_dnf(T1, S1, D1), member(K, D1) ), RestD),
+    (   forall(( member(C, Ctx), member(K, D) ),
+               ( term_conj(C, K, CK),
+                 ( has_empty_literal(CK) -> true ; covers(CK, RestD) ) ))
+    ->  Cs = Rest
+    ;   Cs = Cs0
+    ).
+
+cases_expr(Cs, E) :-
+    findall(KE, ( member(case(T, S), Cs), case_dnf(T, S, D), render(D, KE) ), KEs),
+    or_list(KEs, E).
+
+%   The sentences of a case: the remaining choice literals, then, for each
+%   clause whose conditions are stated, its (visible) body literals and
+%   "but rule c did not trigger".
+case_sentences(A, case(T, S), Ss) :-
+    exclude([Key-_]>>memberchk(Key, S), T, T1),
+    (   T1 == []
+    ->  Ss1 = []
+    ;   render([T1], E),
+        q(E, A, QE),
+        label_groups(QE, Groups, _),
+        (   Groups = [G] -> group_sentences(G, Ss1) ; Ss1 = [] )
+    ),
+    foldl(stated_sentences(A), S, Ss1, Ss).
+
+stated_sentences(A, K-V, Ss0, Ss) :-
+    pc(K, Vars0, Heads0, Body0, _),
+    copy_term(Vars0-(Heads0-Body0), V-(Heads-Body)),
+    exclude([Lit]>>( hidden_literal(Lit) ; Lit = pos(X), builtin_atom(X) ; Lit = neg(X), builtin_atom(X) ), Body, Vis),
+    maplist(literal_sentence, Vis, BSs),
+    (   Heads = [_]
+    ->  format(string(TS), "rule c~w did not trigger", [K])
+    ;   item_sentence(negc(K, atom(A)), TS)
+    ),
+    append(Ss0, BSs, Ss1),
+    (   Ss1 == [] -> append(Ss1, [TS], Ss) ; append(Ss1, [but(TS)], Ss) ).
+
+dedup(L0, L) :-
+    foldl([X, A0, A]>>( memberchk(X, A0) -> A = A0 ; append(A0, [X], A) ), L0, [], L).
 
 %   The successful leaves, from highest to lowest probability.
 sorted_leaves(Query, Leaves) :-
@@ -628,10 +943,14 @@ print_nl_node(nl(S, Reasons), Depth, Prefix) :-
 print_nl_groups(Groups, Depth) :-
     Ind is 3 * Depth,
     forall(nth1(K, Groups, G),
-           ( (   K > 1
+           ( (   G == []
+             ->  format("~t~*|or just by chance~n", [Ind])
+             ;   K > 1
              ->  format("~t~*|or because~n", [Ind])
              ;   true
              ),
-             forall(nth1(J, G, S),
-                    ( ( J =:= 1 -> Pre = "" ; Pre = "and " ),
+             forall(nth1(J, G, S0),
+                    ( (   S0 = but(S) -> Pre = "but "
+                      ;   S = S0, ( J =:= 1 -> Pre = "" ; Pre = "and " )
+                      ),
                       format("~t~*|~w~w~n", [Ind, Pre, S]) )) )).

@@ -167,11 +167,41 @@ test(figure_4c) :-
 ",
     once(sub_string(Out, _, _, _, Expected)).
 
-test(hidden_and_negc) :-
+test(hidden_and_negc, [cleanup(set_slpdnf_option(nl_chance, but))]) :-
+    set_slpdnf_option(nl_chance, keep),
     nl_output(covid_ann, protected(p1), Out),
     once(sub_string(Out, _, _, _, "p1 wore an FFP2 mask\n")),
     \+ sub_string(Out, _, _, _, "person"),
     once(sub_string(Out, _, _, _, "rule c5 did not conclude that p1 is vulnerable")).
+
+%   nl_chance(but) (default): "but rule c did not trigger"; probabilistic
+%   facts have no reasons.
+test(chance_but) :-
+    nl_output(alarm, calls(john), Out1),
+    once(sub_string(Out1, _, _, _, "the alarm did not go off because\n         there was a burglary\n         and there was an earthquake\n         but rule c3 did not trigger\n         or because\n")),
+    nl_output(alarm, \+ earthquake, Out2),
+    once(sub_string(Out2, _, _, _, "   there was no earthquake\n")),
+    \+ sub_string(Out2, _, _, _, "because"),
+    %   the conditions of the rules that did not trigger are stated
+    nl_output(alarm, \+ calls(mary), Out3),
+    once(sub_string(Out3, _, _, _, "mary did not call because\n      the alarm went off\n      but rule c6 did not trigger\n      or because\n      the alarm did not go off\n      but rule c7 did not trigger\n")),
+    nl_output(covid_ann, protected(p1), Out4),
+    once(sub_string(Out4, _, _, _, "p1 is not vulnerable because\n         p1 is not young\n         but rule c5 did not trigger\n         or because\n         p1 is young\n")).
+
+%   nl_chance(drop): the cases where a rule did not conclude the atom by
+%   chance are omitted.
+test(chance_cases, [ setup(set_slpdnf_option(nl_chance, drop)),
+                     cleanup(set_slpdnf_option(nl_chance, but)) ]) :-
+    nl_output(covid_ann, protected(p1), Out1),
+    once(sub_string(Out1, _, _, _, "p1 is not vulnerable because\n         p1 is young\n")),
+    \+ sub_string(Out1, _, _, _, "rule c5"),
+    nl_output(alarm, calls(john), Out2),
+    once(sub_string(Out2, _, _, _, "the alarm did not go off because\n         there was no burglary\n         and there was no earthquake\n         or just by chance\n")),
+    nl_output(alarm, \+ calls(mary), Out4),
+    once(sub_string(Out4, _, _, _, "mary did not call (no reason other than chance)\n")),
+    nl_output(alarm, \+ earthquake, Out3),
+    once(sub_string(Out3, _, _, _, "   there was no earthquake\n")),
+    \+ sub_string(Out3, _, _, _, "because").
 
 test(none_alternative) :-
     nl_output(colors_ann, mild(b1), Out),
@@ -332,6 +362,25 @@ test(examples, [forall(member(Ex-Q,
     example(Ex),
     check_ok(Q).
 
+%   The labels of negative literals, in every presentation mode, keep the
+%   choice expression of each proof (label_form and label_context).
+labels_ok(Q) :-
+    slpdnf_leaves(Q, Leaves),
+    forall(member(leaf(_, C, Tr, _), Leaves),
+           ( slpdnf:proof_labels(Tr, Labels),
+             findall(AC, member(rs(_, pos(_), prob(AC), _), Tr), ACs),
+             pairs_values(Labels, Ls),
+             append(ACs, Ls, Es),
+             and_list(Es, E),
+             equivalent(E, C),
+             %   the cases of the natural language explanations (nl_chance(but))
+             slpdnf:proof_cases(Tr, Labels, Cases),
+             findall(CE, ( member(_-Cs, Cases), slpdnf:cases_expr(Cs, CE) ), CEs),
+             findall(L, ( member(Id-L, Labels), \+ memberchk(Id-_, Cases) ), Ls2),
+             append([ACs, CEs, Ls2], Es2),
+             and_list(Es2, E2),
+             equivalent(E2, C) )).
+
 random_program_ok(Seed, Merge) :-
     set_choice_option(merge, Merge),
     tmp_file(lpad, File0),
@@ -351,6 +400,21 @@ test(random_programs, [forall(between(1, 30, Seed))]) :-
 
 test(random_programs_merge, [forall(between(1, 30, Seed))]) :-
     random_program_ok(Seed, true).
+
+test(label_modes, [forall(( member(Ex-Q,
+        [ alarm-calls(john), alarm-(\+ calls(mary)),
+          alarm-(calls(john), \+ calls(mary)),
+          smokers-(smokes(joris), \+ smokes(angelika)),
+          loan-approved(ann), power_grid-(powered(h1), outage(h2)),
+          covid-(\+ protected(p1), \+ young(p1)), covid-covid(p1) ]),
+        member(F, [duals, irredundant, cases]),
+        member(B, [false, true]) )),
+        cleanup(( set_slpdnf_option(label_form, cases),
+                  set_slpdnf_option(label_context, true) ))]) :-
+    example(Ex),
+    set_slpdnf_option(label_form, F),
+    set_slpdnf_option(label_context, B),
+    labels_ok(Q).
 
 :- end_tests(worlds).
 

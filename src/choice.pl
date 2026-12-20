@@ -52,7 +52,13 @@
             ac_string/2,              % +AC, -String
             cc_string/2,              % +Composite, -String
             set_choice_option/2,      % +Option, +Value
-            choice_option/2           % ?Option, ?Value
+            choice_option/2,          % ?Option, ?Value
+            covers/2,                 % +Term, +NF
+            irredundant/2,            % +NF, -NF1
+            cases/2,                  % +NF, -NF1
+            restrict/3,               % +CtxNF, +NF, -NF1
+            term_conj/3,              % +Term1, +Term2, -Term
+            has_empty_literal/1       % +Term
           ]).
 
 :- use_module(lpad).
@@ -478,3 +484,219 @@ cc_string(Kappa, S) :-
     maplist(ac_string, Kappa, Ss),
     atomic_list_concat(Ss, ',', A),
     format(string(S), "{~w}", [A]).
+
+
+/*  Alternative forms of choice DNFs (experimental)
+
+    The following functions return choice DNFs that are equivalent to the
+    given one (so that they are simplification functions in the sense of
+    Definition 3.12 when composed with nf/2), and are used to present the
+    labels of negative literals in explanations (see slpdnf.pl, options
+    label_form and label_context):
+
+      irredundant(T, T1)   T1 is an irredundant subset of T: every choice
+                           term covered by the remaining ones is removed
+                           (longest and least probable terms first).
+      cases(T, T1)         T1 is obtained by Shannon expansion (a reduced
+                           decision tree) on the ground clauses whose
+                           choice literals differ among the terms of T (the
+                           "context"); the remaining terms of each case are
+                           given as an irredundant cover.
+      restrict(Ctx, T, T1) [[Ctx /\ T1]] = [[Ctx /\ T]], where T1 is
+                           obtained from T by removing the terms that are
+                           inconsistent with Ctx, removing choice literals
+                           (as long as the equality holds) and removing
+                           redundant terms (modulo Ctx).
+*/
+
+%!  covers(+Cube, +T)
+%
+%   [[Cube]] ⊆ [[T]], where Cube is a choice term and T a choice DNF.
+
+covers(Cube, T) :-
+    findall(R, ( member(Term, T), restrict_term(Cube, Term, R) ), Rs0),
+    sort(Rs0, Rs),
+    covers_(Cube, Rs).
+
+covers_(_, Rs) :-
+    memberchk([], Rs), !.
+covers_(_, []) :- !,
+    fail.
+covers_(Cube, Rs) :-
+    Rs = [[Key-_|_]|_],
+    (   memberchk(Key-D, Cube) -> true ; Key = K-_, alts(K, D) ),
+    forall(member(V, D),
+           ( findall(R1,
+                     ( member(R, Rs),
+                       (   selectchk(Key-S, R, R0)
+                       ->  ord_memberchk(V, S), R1 = R0
+                       ;   R1 = R
+                       ) ),
+                     Rs1),
+             set_literal(Cube, Key, [V], Cube1),
+             covers_(Cube1, Rs1) )).
+
+%   restrict_term(+Cube, +Term, -R): Term is consistent with Cube and R
+%   contains the choice literals of Term not implied by Cube (intersected
+%   with those of Cube).
+restrict_term(Cube, Term, R) :-
+    term_conj(Term, Cube, TC),
+    \+ has_empty_literal(TC),
+    findall(Key-S,
+            ( member(Key-S0, Term),
+              (   memberchk(Key-SC, Cube)
+              ->  \+ ord_subset(SC, S0),
+                  ord_intersection(S0, SC, S)
+              ;   S = S0
+              ) ),
+            R).
+
+set_literal(Cube, Key, S, Cube1) :-
+    (   selectchk(Key-_, Cube, Rest) -> true ; Rest = Cube ),
+    msort([Key-S|Rest], Cube1).
+
+%!  irredundant(+T, -T1)
+
+irredundant(T, T1) :-
+    irredundant_ctx([[]], T, T1).
+
+irredundant_ctx(Ctx, T, T1) :-
+    map_list_to_pairs(removal_key, T, Pairs),
+    keysort(Pairs, Sorted),
+    pairs_values(Sorted, Order),
+    foldl(drop_if_covered(Ctx), Order, T, T1).
+
+removal_key(Term, k(NL, P)) :-
+    length(Term, L), NL is -L,
+    nf_prob([Term], P).
+
+drop_if_covered(Ctx, Term, T0, T) :-
+    selectchk(Term, T0, Rest),
+    (   forall(member(C, Ctx),
+               ( term_conj(C, Term, CT),
+                 ( has_empty_literal(CT) -> true ; covers(CT, Rest) ) ))
+    ->  T = Rest
+    ;   T = T0
+    ).
+
+%!  cases(+T, -T1)
+
+cases(T0, T) :-
+    red_basic(T0, T1),
+    context_keys(T1, CK),
+    cases(T1, CK, T).
+
+%   The ground clauses that occur with different choice literals in T.
+context_keys(T, CK) :-
+    findall(Key, ( member(Term, T), member(Key-_, Term) ), Keys0),
+    sort(Keys0, Keys),
+    include([Key]>>( findall(S, ( member(Term, T), memberchk(Key-S, Term) ), Ss0),
+                     sort(Ss0, [_,_|_]) ),
+            Keys, CK).
+
+cases(T0, CK, T) :-
+    red_basic(T0, T1),
+    (   T1 == []
+    ->  T = []
+    ;   memberchk([], T1)
+    ->  T = [[]]
+    ;   \+ split_key(T1, CK, _)
+    ->  irredundant(T1, T)
+    ;   split_key(T1, CK, Key),
+        Key = K-_,
+        alts(K, All),
+        findall(S, ( member(Term, T1), memberchk(Key-S, Term) ), Ss0),
+        sort(Ss0, Ss),
+        blocks(All, Ss, Blocks),
+        findall(R-B,
+                ( member(B, Blocks),
+                  cofactor(T1, Key, B, TB),
+                  cases(TB, CK, R0),
+                  msort(R0, R),
+                  R \== [] ),
+                RBs),
+        group_blocks(RBs, Groups),
+        findall(Term,
+                ( member(R-G, Groups),
+                  member(Term0, R),
+                  (   G == All
+                  ->  Term = Term0
+                  ;   msort([Key-G|Term0], Term)
+                  ) ),
+                T)
+    ).
+
+%   The ground clause to split on: one of the context CK (the ground clauses
+%   whose choice literals differ among the terms of the original DNF) that
+%   occurs in T; if several, the one with more different choice literals in
+%   T, then the most frequent one, then the first. When there is none,
+%   cases/3 returns an irredundant cover of the remaining terms.
+split_key(T, CK, Key) :-
+    findall(Key0, ( member(Term, T), member(Key0-_, Term), ord_memberchk(Key0, CK) ), Keys0),
+    sort(Keys0, Keys),
+    findall(s(ND, NF, Key1),
+            ( member(Key1, Keys),
+              findall(S, ( member(Term, T), memberchk(Key1-S, Term) ), Ss),
+              length(Ss, F), NF is -F,
+              sort(Ss, Ds), length(Ds, D), ND is -D ),
+            Scores),
+    msort(Scores, [s(_, _, Key)|_]).
+
+%   The coarsest partition of All such that each S in Ss is a union of blocks.
+blocks(All, Ss, Blocks) :-
+    findall(Sig-V,
+            ( member(V, All),
+              findall(B, ( member(S, Ss), ( ord_memberchk(V, S) -> B = 1 ; B = 0 ) ), Sig) ),
+            Pairs),
+    keysort(Pairs, Sorted),
+    group_pairs_by_key(Sorted, Groups),
+    pairs_values(Groups, Blocks).
+
+cofactor(T, Key, B, TB) :-
+    findall(R,
+            ( member(Term, T),
+              (   selectchk(Key-S, Term, R0)
+              ->  ord_subset(B, S), R = R0
+              ;   R = Term
+              ) ),
+            TB).
+
+group_blocks(RBs, Groups) :-
+    msort(RBs, Sorted),
+    group_pairs_by_key(Sorted, Gs),
+    findall(R-G, ( member(R-Bs, Gs), ord_union(Bs, G) ), Groups0),
+    %   keep the order of the first block of each group
+    map_list_to_pairs([_-G, F]>>(G = [F|_]), Groups0, P),
+    keysort(P, PS),
+    pairs_values(PS, Groups).
+
+%!  restrict(+Ctx, +T, -T1)
+
+restrict(Ctx, T0, T) :-
+    include([Term]>>( member(C, Ctx),
+                      term_conj(C, Term, CT),
+                      \+ has_empty_literal(CT) ), T0, T1),
+    ctx_keys(Ctx, CK),
+    maplist(expand_term(Ctx, CK, T0), T1, T2),
+    red_basic(T2, T3),
+    irredundant_ctx(Ctx, T3, T).
+
+ctx_keys(Ctx, Keys) :-
+    findall(Key, ( member(C, Ctx), member(Key-_, C) ), Ks),
+    sort(Ks, Keys).
+
+%   Remove choice literals from Term while [[Ctx /\ Term]] ⊆ [[Ctx /\ T0]];
+%   literals on ground clauses that occur in the context are tried first.
+expand_term(Ctx, CK, T0, Term, Term1) :-
+    partition([Key-_]>>ord_memberchk(Key, CK), Term, InCtx, Others),
+    append(InCtx, Others, Cands),
+    foldl(try_drop(Ctx, T0), Cands, Term, Term1).
+
+try_drop(Ctx, T0, Lit, Term, Term1) :-
+    selectchk(Lit, Term, Smaller),
+    (   forall(member(C, Ctx),
+               ( term_conj(C, Smaller, CT),
+                 ( has_empty_literal(CT) -> true ; covers(CT, T0) ) ))
+    ->  Term1 = Smaller
+    ;   Term1 = Term
+    ).

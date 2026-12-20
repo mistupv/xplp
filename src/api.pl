@@ -98,8 +98,13 @@ nl_json(nl(S, Reasons), json([text=S|Rest])) :-
     ->  maplist(nl_json, Nodes, NJ),
         Rest = [and=NJ]
     ;   Reasons = or(Groups),
-        Rest = [or=Groups]
+        maplist(maplist(group_item_json), Groups, GJ),
+        Rest = [or=GJ]
     ).
+
+%   a sentence, or {"but": sentence} for a sentence read as "but ..."
+group_item_json(but(S), json([but=S])) :- !.
+group_item_json(S, S).
 
 and_json(and(LS, Label, Kids), json([lit=LS, label=LJ, children=KJ])) :-
     (   Label == none -> LJ = null ; LJ = Label ),

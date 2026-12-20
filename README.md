@@ -142,7 +142,35 @@ of the paper), using annotations in the comments of the program:
 * `%!hide p/n` (or `p/n, q/m, ...`) omits the literals of p/n from the
   explanations (e.g., `person/1`). The AND-trees of `explain/1` are not
   affected.
-* ¬_c a is read as "rule c did not conclude that ...". The `none`
+* ¬_c a is read as "rule c did not conclude that ...". When c is a rule
+  whose body depends on probabilistic choices, an alternative with ¬_c a
+  says that the conditions of c hold but c did not conclude a, just by
+  chance (it selected another alternative, e.g., `none`). By default
+  (option `nl_chance(but)`), such an item is read as "but rule c did not
+  trigger" (or "but rule c did not conclude that ..." if c has several
+  heads), preceded by the conditions of c (its body literals). To this end,
+  each alternative is split into the part where the body of c holds, where
+  the conditions are stated and the other choices are removed as long as
+  the alternative still implies the label, and the part where it does not,
+  where c is irrelevant; then, duplicate and redundant alternatives are
+  removed (see `state_conditions/4` in `src/slpdnf.pl`). E.g., in
+  `examples/alarm.pl`, "the alarm did not go off because there was a
+  burglary and there was an earthquake but rule c3 did not trigger, or
+  because ..., or because there was no burglary and there was no
+  earthquake", and "mary did not call because the alarm went off but rule
+  c6 did not trigger, or because the alarm did not go off but rule c7 did
+  not trigger"; in `examples/covid_ann.pl`, "p1 is not vulnerable because
+  p1 is not young but rule c5 did not trigger, or because p1 is young".
+  With `nl_chance(drop)`, these alternatives are omitted and
+  the explanation ends with "or just by chance" (or, if all of them are
+  omitted, the literal is followed by "(no reason other than chance)");
+  with `nl_chance(keep)`, they are read as "rule c did not conclude that
+  ...". In all cases, ¬_c a is omitted when c is, in effect, a
+  probabilistic fact (its body does not depend on probabilistic choices,
+  e.g., `0.2::earthquake.` or `0.3::stress(X) :- person(X).` with
+  `person/1` defined by facts): the explanation of `\+ earthquake` is just
+  "there was no earthquake". The AND-trees of `explain/1` are not affected.
+* The `none`
   alternative has no annotation: it is read as the negations of the other
   heads of the clause.
 * Atoms without annotations are printed as they are.
@@ -250,7 +278,31 @@ protected(X) :- ffp2(X).         % normal clause
 ?- set_slpdnf_option(merge, true).    % red also merges terms (see below); default false
 ?- set_slpdnf_option(ascii, true).    % ASCII output (~, /\, \/); default false
 ?- set_slpdnf_option(max_depth, N).   % maximum derivation length; default 10000
+?- set_slpdnf_option(label_form, F).  % duals, irredundant or cases; default cases
+?- set_slpdnf_option(label_context, B). % default true
+?- set_slpdnf_option(nl_chance, V).  % but, drop or keep (natural language, see above); default but
 ```
+
+The last two options only affect how the labels C_a of negative literals
+are presented in explanations (AND-trees, natural language, web interface);
+the SLPDNF-trees, the choice expressions of the proofs and the
+probabilities do not change. `label_form(duals)` shows C_a as computed
+(all its minimal duals, i.e., all the prime implicants of the negation),
+which may include terms that merge several cases, e.g., "there was a
+burglary and rule c3 did not conclude that the alarm went off and rule c4
+did not conclude that the alarm went off" (`examples/alarm.pl`), which does
+not say whether there was an earthquake.
+`label_form(irredundant)` removes the terms covered by the other ones;
+`label_form(cases)` first splits on the ground clauses that occur with
+different choice literals in C_a (the "context", e.g., whether there was a
+burglary or an earthquake) and gives an irredundant cover in each case.
+With `label_context(true)`, each label is first simplified relative to the
+rest of the proof: C_a is replaced by some L with [[Ctx ∧ L]] = [[Ctx ∧ C_a]],
+where Ctx is the conjunction of the other choices of the proof. For instance,
+in the explanations of `calls(john), \+ calls(mary)` where the alarm went
+off, mary did not call just "because rule c6 did not conclude that mary
+called". The defaults are `cases` and `true`; `duals` and `false` give the
+labels of the paper.
 
 With `merge(true)`, `red` also replaces two choice terms that only differ
 in the choice literal for one ground clause, t ∪ {S1} and t ∪ {S2}, by

@@ -373,10 +373,14 @@ function nlNode(node, prefix, depth) {
     node.and.forEach((c, i) => ul.append(nlNode(c, i > 0 ? "and" : "", depth + 1)));
   } else {
     node.or.forEach((group, k) => {
+      // an empty group (always the last one) reads "or just by chance"
+      if (group.length === 0) { ul.append(el("li", "or", "or just by chance")); return; }
       if (k > 0) ul.append(el("li", "or", "or because"));
       group.forEach((s, i) => {
         const item = el("li", "leaf");
-        item.append(sentence(i > 0 ? "and" : "", s));
+        // {but: sentence} reads "but ..." (a rule whose conditions hold did not trigger)
+        if (typeof s === "object") item.append(sentence("but", s.but));
+        else item.append(sentence(i > 0 ? "and" : "", s));
         ul.append(item);
       });
     });
