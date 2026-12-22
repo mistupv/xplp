@@ -435,6 +435,8 @@ comment that relates its definitions and theorems to the paper.
 | Specification of the simplification function (Definition 3.12) | `Simplification.lean` | `IsSimplifier` |
 | Concrete simplification function (Definition 3.13) | `Simplification.lean` | `alts`, `nfConj`, `negTerm`, `nfNeg`, `red`, `nf`, `simplify` |
 | Proposition 3.14 | `Simplification.lean` | `simplify_sound` (S1), `simplify_detects_bot` (S2), `simplify_isSimplifier` |
+| Soundness and completeness of SLPDNF-resolution (Theorem 3.17), for ground programs with the leftmost selection rule and relative to SLDNF-resolution in each world | `Soundness.lean` | `GProg`, `clausesW`, `Succ`, `FFail`, `Eval`, `slpdnf_sound_complete`, `slpdnf_decided` |
+| Correctness of the transformation trp/trc (Theorem 4.3) | `Transformation.lean` | `Corr`, `trpProg`, `mem_model`, `trc`, `holds_trc`, `probExpr`, `probQuery`, `trc_correct` |
 | Not in the paper: soundness of rewriting with simplification and DNF rules, at any position and modulo AC | `ChoiceAlgebra.lean` | `simp_sound`, `dnf_sound` |
 
 In `Simplification.lean`, a choice term is represented by the set of atomic choices
