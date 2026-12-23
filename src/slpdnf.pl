@@ -675,9 +675,9 @@ state_label(ACs, Id-A, Cur0-Cases0, Cur-[Id-Cs|Cases0]) :-
 
     In the label L of a negative literal \+ a, a negated atomic choice on a
     ground clause c theta for a (with h_i theta = a, read ¬_c a) means that
-    c theta did not conclude a; when the body of c depends on probabilistic
-    choices, this is read as "but rule c did not trigger", which presupposes
-    that its conditions hold. state_conditions(+A, +Ctx, +L, -Cases)
+    c theta did not conclude a; when c has conditions to be stated (see
+    nlg:silent_clause/1), this is read as "but rule c did not trigger", which
+    presupposes that its conditions hold. state_conditions(+A, +Ctx, +L, -Cases)
     rewrites the terms of L as a list of cases case(T, S), where S is a
     list of ground clauses K-V whose conditions are stated: the worlds of a
     case are [[T /\ B_1 /\ ... /\ B_n]], with B_i the choice DNF of the body
@@ -737,9 +737,9 @@ state_loop([case(T, S, Skip)|W], A, Ctx, L, Acc, Cases) :-
     ).
 
 %   Lit is a negated atomic choice ¬(c,theta,j) with h_j theta = A, where c
-%   is a rule whose body depends on probabilistic choices.
+%   is a rule with conditions to be stated.
 trigger_literal((K-V)-Set, A) :-
-    \+ chance_clause(K),
+    \+ silent_clause(K),
     pc_nalts(K, N),
     numlist(1, N, All),
     ord_subtract(All, Set, [J]),

@@ -59,6 +59,7 @@ later (it was tested with SWI-Prolog 9.0.4 and 10.0.2).
 | `tests/run_tests.pl` | The tests (see [Tests](#tests)). |
 | `tests/random_lpad.pl` | Random programs and random choice expressions for the tests. |
 | `tests/alts.pl` | Clauses with 2, 3 and 4 alternatives, used to test `simp`. |
+| `tests/timing.pl` | Running times for some queries (the table in Section 5 of the paper): `swipl tests/timing.pl`. |
 
 ### How to run
 
@@ -165,11 +166,16 @@ of the paper), using annotations in the comments of the program:
   the explanation ends with "or just by chance" (or, if all of them are
   omitted, the literal is followed by "(no reason other than chance)");
   with `nl_chance(keep)`, they are read as "rule c did not conclude that
-  ...". In all cases, ¬_c a is omitted when c is, in effect, a
-  probabilistic fact (its body does not depend on probabilistic choices,
-  e.g., `0.2::earthquake.` or `0.3::stress(X) :- person(X).` with
-  `person/1` defined by facts): the explanation of `\+ earthquake` is just
-  "there was no earthquake". The AND-trees of `explain/1` are not affected.
+  ...". With `but` and `keep`, ¬_c a is only omitted when c is, in effect,
+  a probabilistic fact: its body is empty, or it does not depend on
+  probabilistic choices and only contains hidden predicates or built-ins
+  (e.g., `0.2::earthquake.` or `0.3::stress(X) :- person(X).` with
+  `person/1` defined by facts and hidden): the explanation of
+  `\+ earthquake` is just "there was no earthquake". Otherwise, by default, the
+  conditions of c are stated; e.g., the explanation of `\+ covid(p2)` in
+  `examples/covid_ann.pl` is "p2 does not have covid-19 because the PCR
+  test of p2 was positive but rule c1 did not trigger". The AND-trees of
+  `explain/1` are not affected.
 * The `none`
   alternative has no annotation: it is read as the negations of the other
   heads of the clause.
@@ -268,7 +274,10 @@ protected(X) :- ffp2(X).         % normal clause
   highest to lowest probability, and only negative literals ¬a are
   labeled, with q(C_a). In q(C_a), a negated atomic choice ¬(c,θ,i) with
   h_iθ = a is written as ¬_c a ("clause c does not select a"). For example,
-  the label of ¬vulnerable(p1) is ¬_c5 vulnerable(p1) ∨ young(p1). The
+  the label of ¬vulnerable(p1) is ¬_c5 vulnerable(p1) ∨ young(p1). If c
+  has variables that do not occur in h_i, several instances of c may have
+  the head a, so the instance is also shown, e.g.,
+  ¬_c2{X/p1,Y/p2} covid(p1). The
   `none` alternative is written as the conjunction of the negated heads of
   the clause, and its negation as their disjunction.
 
@@ -332,8 +341,11 @@ $ swipl tests/run_tests.pl
   choice expressions (with and without `merge`). Each expression is
   evaluated in every world.
 * `worlds`: SLPDNF against the enumeration of all the possible worlds, for
-  the examples and for 60 random acyclic programs. For each query, the test
-  checks P(Q) and Theorem 3.18 world by world.
+  the examples and for 100 random acyclic programs (with and without
+  `merge`). For each query, the test checks P(Q) and Theorem 3.18 world by
+  world. Moreover, the labels and the alternatives of the natural language
+  explanations are checked to preserve the choice expression of each proof,
+  for the examples and for 40 random programs.
 
 ### Limitations
 
@@ -417,7 +429,7 @@ After changing `web/app.js` or `web/style.css`, increase the number `?v=N` in
 ## Lean 4 formalization (`lean4/`)
 
 The formalization covers the results of Section 3.2 of the paper, as well as
-Theorems 3.18 and 4.3. Atomic choices
+Theorems 3.18 and 4.3 and Corollary 4.4. Atomic choices
 are abstracted as the elements of a finite type `AC`, with a function
 `key : AC → Key` that gives the ground clause cθ of an atomic choice (cθ,i). A
 composite choice is a `Finset AC`, and a world is a composite choice with exactly
@@ -438,6 +450,7 @@ relates its definitions and theorems to the paper.
 | Proposition 3.15 | `Simplification.lean` | `simplify_sound` (S1), `simplify_detects_bot` (S2), `simplify_isSimplifier` |
 | Soundness and completeness of SLPDNF-resolution (Theorem 3.18), for ground programs with the leftmost selection rule and relative to SLDNF-resolution in each world | `Soundness.lean` | `GProg`, `clausesW`, `Succ`, `FFail`, `Eval`, `slpdnf_sound_complete`, `slpdnf_decided` |
 | Correctness of the transformation trp/trc (Theorem 4.3) | `Transformation.lean` | `Corr`, `trpProg`, `mem_model`, `trc`, `holds_trc`, `probExpr`, `probQuery`, `trc_correct` |
+| Probability of a query (Corollary 4.4), for ground programs | `Transformation.lean` | `probSucc`, `prob_query` |
 | Not in the paper: soundness of rewriting with simplification and DNF rules, at any position and modulo AC | `ChoiceAlgebra.lean` | `simp_sound`, `dnf_sound` |
 
 In `Simplification.lean`, a choice term is represented by the set of atomic choices

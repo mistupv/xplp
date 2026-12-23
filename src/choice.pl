@@ -381,7 +381,9 @@ condition(Key, I, Term, T1) :-
 %   In q/3, A is the atom whose negation is being explained (the label of
 %   the edge from \+ A): a negated atomic choice ¬(c,theta,i) with
 %   h_i theta = A is written as negc(c, A) ("clause c does not select A"),
-%   printed as ¬_c A.
+%   printed as ¬_c A. If c has variables that do not occur in its head h_i,
+%   several instances of c may have the head A; then, it is written as
+%   negc(c, theta, A), printed as ¬_c{X/t,...} A.
 
 q(E, Q) :-
     q(E, '$none', Q).
@@ -392,13 +394,13 @@ q(ac(K,V,I), A, Q) :- !,
     clause_heads(K, V, Heads),
     (   nth1(I, Heads, H)
     ->  Q = atom(H)
-    ;   maplist(neg_head(K, A), Heads, Ns),
+    ;   findall(N, ( nth1(J, Heads, H), neg_head(K, V, J, A, H, N) ), Ns),
         and_list(Ns, Q)
     ).
 q(neg(ac(K,V,I)), A, Q) :- !,
     clause_heads(K, V, Heads),
     (   nth1(I, Heads, H)
-    ->  neg_head(K, A, H, Q)
+    ->  neg_head(K, V, I, A, H, Q)
     ;   maplist([H1, atom(H1)]>>true, Heads, As),
         or_list(As, Q)
     ).
@@ -410,11 +412,21 @@ clause_heads(K, V, Heads) :-
     pc(K, Vars, Heads, _, _),
     Vars = V.
 
-neg_head(K, A, H, Q) :-
-    (   H == A
+neg_head(K, V, I, A, H, Q) :-
+    (   H \== A
+    ->  Q = neg(atom(H))
+    ;   head_determines_instance(K, I)
     ->  Q = negc(K, atom(H))
-    ;   Q = neg(atom(H))
+    ;   Q = negc(K, V, atom(H))
     ).
+
+%   All the variables of clause c_K occur in its I-th head.
+head_determines_instance(K, I) :-
+    pc(K, Vars, Heads, _, _),
+    nth1(I, Heads, H),
+    term_variables(Vars, Vs),
+    term_variables(H, HVs),
+    forall(member(X, Vs), ( member(Y, HVs), X == Y )).
 
 %!  ce_string(+E, -S)
 %
@@ -458,6 +470,13 @@ pp_(ac(K,V,I)) :- !, write_ac(ac(K,V,I)).
 pp_(atom(A)) :- !, print(A).
 pp_(neg(E)) :- !, symbol(neg, S), write(S), pp(E, 3).
 pp_(negc(K, E)) :- !, symbol(neg, S), format("~w_c~w ", [S, K]), pp(E, 3).
+pp_(negc(K, V, E)) :- !,
+    symbol(neg, S),
+    pc(K, _, _, _, Names),
+    format("~w_c~w{", [S, K]),
+    write_theta(Names, V),
+    write('} '),
+    pp(E, 3).
 pp_(and(A,B)) :- !, pp(A, 2), symbol(and, S), write(S), pp(B, 2).
 pp_(or(A,B)) :- pp(A, 1), symbol(or, S), write(S), pp(B, 1).
 

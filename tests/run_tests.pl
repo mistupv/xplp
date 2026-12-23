@@ -125,6 +125,12 @@ test(section_4_labels) :-
     S3 == "¬_c1 a ∧ ¬_c2 a ∨ ¬_c1 a ∧ ¬d ∨ ¬_c2 a ∧ ¬b ∨ ¬b ∧ ¬d",
     prob(q, P), approx(P, 0.553).
 
+%   A clause c with several instances for the same atom: ¬_c{X/t,...} a.
+test(clause_instances, [setup(tmp_instances(F)), cleanup(delete_file(F))]) :-
+    load_lpad(F),
+    and_tree_label(\+ s(p1), s(p1), S),
+    once(sub_string(S, _, _, _, "¬_c2{X/p1,Y/p2} s(p1) ∧ ¬_c2{X/p1,Y/p3} s(p1)")).
+
 test(explanations_sorted) :-
     example(covid),
     with_output_to(string(Out), explain(covid(X))),
@@ -188,6 +194,12 @@ test(chance_but) :-
     nl_output(covid_ann, protected(p1), Out4),
     once(sub_string(Out4, _, _, _, "p1 is not vulnerable because\n         p1 is not young\n         but rule c5 did not trigger\n         or because\n         p1 is young\n")).
 
+%   ¬_c a is omitted only if c is a probabilistic fact or a rule with a
+%   deterministic and hidden body; otherwise, its conditions are stated.
+test(chance_reason) :-
+    nl_output(covid_ann, \+ covid(p2), Out),
+    once(sub_string(Out, _, _, _, "p2 does not have covid-19 because\n      the PCR test of p2 was positive\n      but rule c1 did not trigger\n")).
+
 %   nl_chance(drop): the cases where a rule did not conclude the atom by
 %   chance are omitted.
 test(chance_cases, [ setup(set_slpdnf_option(nl_chance, drop)),
@@ -229,6 +241,12 @@ tmp_program(F) :-
     tmp_file(nl, F0), atom_concat(F0, '.pl', F),
     setup_call_cleanup(open(F, write, S),
         format(S, "%!read p as: \"p holds\"~np:0.5.~ns:0.5.~nr :- \\+ p, \\+ s.~n", []),
+        close(S)).
+
+tmp_instances(F) :-
+    tmp_file(nl, F0), atom_concat(F0, '.pl', F),
+    setup_call_cleanup(open(F, write, S),
+        format(S, "i(p2):0.6; i(p3):0.3.~ns(X):0.4 :- m(X,Y), i(Y).~nm(p1,p2).~nm(p1,p3).~n", []),
         close(S)).
 
 tmp_bad(F) :-
@@ -329,7 +347,7 @@ test(merge_examples) :-
     set_choice_option(merge, false),
     simp(or(ac(1,[1],1), ac(1,[1],2)), S3), S3 == or(ac(1,[1],1), ac(1,[1],2)).
 
-test(not_alpha1_and_not_alpha2) :-              % the example after Prop. 3.14
+test(not_alpha1_and_not_alpha2) :-              % the example after Prop. 3.15
     simp(and(neg(ac(3,[1],1)), neg(ac(3,[1],2))), S1), S1 == ac(3,[1],3),
     simp(and(and(neg(ac(3,[1],1)), neg(ac(3,[1],2))), neg(ac(3,[1],3))), S2), S2 == bot.
 
@@ -395,11 +413,26 @@ random_program_ok(Seed, Merge) :-
            check_ok(Q)),
     delete_file(File).
 
-test(random_programs, [forall(between(1, 30, Seed))]) :-
+test(random_programs, [forall(between(1, 100, Seed))]) :-
     random_program_ok(Seed, false).
 
-test(random_programs_merge, [forall(between(1, 30, Seed))]) :-
+test(random_programs_merge, [forall(between(1, 100, Seed))]) :-
     random_program_ok(Seed, true).
+
+%   The labels of random programs, for positive and negated queries.
+test(random_labels, [forall(between(1, 40, Seed))]) :-
+    set_choice_option(merge, false),
+    tmp_file(lpad, File0),
+    atom_concat(File0, '.pl', File),
+    random_program(File, Seed),
+    load_lpad(File),
+    forall(( member(P, [q0,q1,r0,r1,r2,s0,s1,s2,t0,t1]),
+             member(X, [a, b]),
+             Q =.. [P, X],
+             world_count(Q, N),
+             N =< 20000 ),
+           ( labels_ok(Q), labels_ok(\+ Q) )),
+    delete_file(File).
 
 test(label_modes, [forall(( member(Ex-Q,
         [ alarm-calls(john), alarm-(\+ calls(mary)),

@@ -27,8 +27,8 @@ the worlds in `⟦C⟧`. Theorem 4.3 states that it is the probability of the qu
   commutative multiplication (e.g., `ℝ`), and the probability of a world is the
   product of the probabilities of its atomic choices.
 
-`trc_correct` is Theorem 4.3: `P_{trp(P)}(trc(C)) = ∑_{ω ∈ ⟦C⟧} P(ω)`.
--/
+`trc_correct` is Theorem 4.3: `P_{trp(P)}(trc(C)) = ∑_{ω ∈ ⟦C⟧} P(ω)`, and
+`prob_query` is Corollary 4.4. -/
 
 open Finset Classical
 
@@ -211,6 +211,43 @@ theorem trc_correct (cr : Corr key key') {π : AC → R} {π' : AC' → R}
     exact mapW_symm' cr w'
   · intro w _
     exact (worldProb_mapW cr hπ w).symm
+
+/-! ### The probability of a query (Corollary 4.4) -/
+
+section Query
+
+variable {Atom AC Key AC' Key' : Type*}
+variable [DecidableEq Atom]
+variable [DecidableEq AC] [Fintype AC] [DecidableEq Key] [DecidableEq AC'] [Fintype AC']
+variable {key : AC → Key} {key' : AC' → Key'}
+variable {R : Type*} [AddCommMonoid R] [CommMonoid R]
+
+/-- The success probability of a query `Q` in a program `P`: the sum of the
+probabilities of the worlds where `Q` succeeds by SLDNF-resolution. -/
+noncomputable def probSucc (key : AC → Key) (P : GProg Atom AC Key) (π : AC → R)
+    (Q : List (Lit Atom)) : R :=
+  ∑ w ∈ Finset.univ.filter (fun w : World key => Succ key P w Q), worldProb π w
+
+/-- **Corollary 4.4**: if the SLPDNF-tree for `Q` is finite and computes the choice
+expressions `E = [C₁, …, Cₙ]` in its successful leaves, then
+`P(Q) = ∑_{ω ∈ ⟦C₁ ∨ … ∨ Cₙ⟧} P(ω) = P_{trp(P)}(trc(C₁ ∨ … ∨ Cₙ))`. -/
+theorem prob_query {P : GProg Atom AC Key} {simp : ChoiceExpr AC → ChoiceExpr AC}
+    (hs : IsSimplifier key simp) {Q : List (Lit Atom)} {E : List (ChoiceExpr AC)}
+    (h : Eval key P simp Q .top E) (cr : Corr key key') {π : AC → R} {π' : AC' → R}
+    (hπ : ∀ α, π' (cr.e α) = π α) :
+    probSucc key P π Q = probExpr key π (orList E) ∧
+      probSucc key P π Q = probQuery key' π' (trc cr (orList E)) := by
+  have h1 : probSucc key P π Q = probExpr key π (orList E) := by
+    have h0 : Finset.univ.filter (fun w : World key => Succ key P w Q) =
+        Finset.univ.filter (fun w : World key => w ∈ exprWorlds key (orList E)) := by
+      ext w
+      simp only [Finset.mem_filter, Finset.mem_univ, true_and]
+      rw [mem_exprWorlds_orList, slpdnf_sound_complete hs h w]
+    unfold probSucc probExpr
+    rw [h0]
+  exact ⟨h1, h1.trans (trc_correct cr hπ (orList E)).symm⟩
+
+end Query
 
 end Transformation
 end ChoiceAlgebra

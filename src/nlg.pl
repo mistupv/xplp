@@ -38,7 +38,8 @@
             hidden_literal/1,         % +Lit
             set_nl_option/2,          % +Option, +Value
             nl_chance/1,              % ?Mode
-            chance_clause/1           % +K
+            chance_clause/1,          % +K
+            silent_clause/1           % +K
           ]).
 
 :- use_module(lpad).
@@ -52,10 +53,9 @@ nl_option(chance, but).
 
 %!  set_nl_option(+Option, +Value)
 %
-%   How the items ¬_c a of the label of a negative literal \+ a are read,
-%   where c is a rule whose body depends on probabilistic choices (in such
-%   an alternative, the conditions of c hold but c did not conclude a, just
-%   by chance: it selected another alternative, e.g., none):
+%   How the items ¬_c a of the label of a negative literal \+ a are read
+%   (in such an alternative, the conditions of c hold but c did not conclude
+%   a, just by chance: it selected another alternative, e.g., none):
 %
 %   chance(but) (default): as "but rule c did not trigger" (or "but rule c
 %   did not conclude that ..." if c has several heads), after the other
@@ -63,13 +63,15 @@ nl_option(chance, but).
 %   alarm did not go off because there was a burglary and there was an
 %   earthquake but rule c3 did not trigger" (see slpdnf.pl,
 %   state_conditions/4).
-%   chance(drop): the alternatives that contain them are omitted; the
-%   explanation then ends with "or just by chance" or, if all of them are
-%   omitted, \+ a is followed by "(no reason other than chance)".
+%   chance(drop): the alternatives that contain them, for the rules c whose
+%   body depends on probabilistic choices, are omitted; the explanation then
+%   ends with "or just by chance" or, if all of them are omitted, \+ a is
+%   followed by "(no reason other than chance)". The items ¬_c a of the
+%   other clauses are omitted (see chance_clause/1).
 %   chance(keep): as "rule c did not conclude that ...".
 %
-%   In all cases, the items ¬_c a where c is, in effect, a probabilistic
-%   fact are omitted (silently).
+%   With but and keep, the items ¬_c a where c has no conditions to be
+%   stated (e.g., a probabilistic fact) are omitted (see silent_clause/1).
 
 nl_chance(V) :-
     nl_option(chance, V).
@@ -152,7 +154,7 @@ hidden_atom(A) :-
 %   Split the label q(C_a) of a negative literal into a list of
 %   alternatives (disjuncts), each one a list of items (conjuncts). Hidden
 %   items are removed, as well as the items ¬_c a where c is, in effect, a
-%   probabilistic fact (see chance_clause/1): that clause c did not
+%   probabilistic fact (see silent_clause/1): that clause c did not
 %   conclude a is just a matter of probability, and needs no explanation
 %   (e.g., "there was no earthquake" rather than "there was no earthquake
 %   because rule c2 did not conclude that there was an earthquake").
@@ -183,7 +185,32 @@ chance_group(Group) :-
     \+ chance_clause(K), !.
 
 chance_item(negc(K, atom(_))) :-
-    chance_clause(K).
+    (   nl_option(chance, drop)
+    ->  chance_clause(K)
+    ;   silent_clause(K)
+    ).
+
+%!  silent_clause(+K)
+%
+%   Clause c_K has no conditions to be stated: its body does not depend on
+%   probabilistic choices and all its literals are hidden (e.g., it is a
+%   probabilistic fact, or 0.3::stress(X) :- person(X) with "%!hide
+%   person/1"). The items ¬_c a are then omitted. Otherwise, e.g., for
+%   0.9::covid(X) :- pcr(X) with pcr/1 defined by facts, omitting them would
+%   hide a relevant reason: "the PCR test of p2 was positive but rule c1 did
+%   not trigger".
+
+silent_clause(K) :-
+    chance_clause(K),
+    pc(K, _, _, Body, _),
+    forall(member(L, Body), unstated_literal(L)).
+
+unstated_literal(L) :-
+    (   hidden_literal(L)
+    ->  true
+    ;   ( L = pos(A) ; L = neg(A) ),
+        builtin_atom(A)
+    ).
 
 %!  chance_clause(+K)
 %
@@ -226,6 +253,7 @@ and_items(and(A, B), L) :- !,
     and_items(B, LB),
     append(LA, LB, L).
 and_items(top, []) :- !.
+and_items(negc(K, _, E), [negc(K, E)]) :- !.
 and_items(E, [E]).
 
 hidden_item(atom(H)) :- hidden_atom(H).
@@ -235,13 +263,13 @@ hidden_item(negc(_, atom(H))) :- hidden_atom(H).
 %!  group_sentences(+Items, -Sentences)
 %
 %   The sentences of an alternative (a conjunction of items) of a label.
-%   With option chance(but), the items ¬_c a (c a rule whose body depends on
-%   probabilistic choices) go last, the first of them as but(S) ("but ...")
-%   unless it is the only kind of item.
+%   With option chance(but), the items ¬_c a (c a rule with conditions, see
+%   silent_clause/1) go last, the first of them as but(S) ("but ...") unless
+%   it is the only kind of item.
 
 group_sentences(Items, Ss) :-
     (   nl_option(chance, but)
-    ->  partition([I]>>( I = negc(K, _), \+ chance_clause(K) ), Items, Cs, Others),
+    ->  partition([I]>>( I = negc(K, _), \+ silent_clause(K) ), Items, Cs, Others),
         maplist(item_sentence, Others, S1),
         maplist(trigger_sentence, Cs, S2),
         (   S1 \== [], S2 = [F|Rest]
