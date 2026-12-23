@@ -7,13 +7,13 @@
 
     Units:
       paper   the examples of the paper (probabilities, choice expressions,
-              expl, the labels of Figure 3, Example 3.15, the labels of
+              expl, the labels of Figure 3, Example 3.16, the labels of
               the AND-trees in Section 4)
-      simp    properties (S1) and (S2) of simp (Definition 3.12) and
-              omega_gamma(C) = [[C]] (Lemmas 3.8 and 3.9) on random choice
+      simp    properties (S1) and (S2) of simp (Definition 3.13) and
+              omega_gamma(C) = [[C]] (Lemmas 3.9 and 3.10) on random choice
               expressions, checked by evaluating them in every world
       worlds  SLPDNF against brute-force enumeration of the possible worlds
-              (P(Q) and Theorem 3.17, world by world) on the examples and on
+              (P(Q) and Theorem 3.18, world by world) on the examples and on
               random acyclic programs
 */
 
@@ -301,7 +301,7 @@ simp_ok(Seed) :-
     ->  S == bot                                              % (S2)
     ;   true
     ),
-    gamma(E, G),                                              % Lemmas 3.8, 3.9
+    gamma(E, G),                                              % Lemmas 3.9, 3.10
     forall(all_worlds(Keys, W),
            ( selection(W, Sel),
              eval_ce(E, W, B),

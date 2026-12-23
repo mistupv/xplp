@@ -46,9 +46,9 @@ later (it was tested with SWI-Prolog 9.0.4 and 10.0.2).
 | `src/slpdnf.pl` | SLPDNF-resolution (Section 3.3): proofs, `expl`, probabilities, printing of SLPDNF-trees and of proofs as AND-trees and in natural language (Section 4). |
 | `src/nlg.pl` | Sentences for natural language explanations, from the annotations of the program. |
 | `src/api.pl` | A JSON interface (`api_load/2`, `api_explain/2`), used by the web interface. |
-| `src/brute.pl` | A possible-worlds checker used for testing: it enumerates the worlds and compares them with SLPDNF (P(Q) and Theorem 3.17, world by world). |
+| `src/brute.pl` | A possible-worlds checker used for testing: it enumerates the worlds and compares them with SLPDNF (P(Q) and Theorem 3.18, world by world). |
 | `examples/covid_pos.pl` | Example 3.1 of the paper (no negation). |
-| `examples/covid.pl` | The running example (Examples 3.5 and 3.16). |
+| `examples/covid.pl` | The running example (Examples 3.6 and 3.17). |
 | `examples/two_rules.pl` | The example of Section 4 that motivates the notation ¬_c a. |
 | `examples/covid_ann.pl` | The running example with annotations for natural language explanations. |
 | `examples/colors_ann.pl` | A clause with four alternatives, with annotations. |
@@ -225,7 +225,7 @@ protected(X) :- ffp2(X).         % normal clause
 * **Choice expressions.** `top`, `bot`, `ac(K,Vals,I)` (the atomic choice
   (c_K,θ,i), where `Vals` are the values of the clause variables),
   `neg(E)`, `and(E1,E2)`, `or(E1,E2)`.
-* **Simplification.** `simp(E) = render(nf(E))` exactly as in Definition 3.13
+* **Simplification.** `simp(E) = render(nf(E))` exactly as in Definition 3.14
   (choice literals, choice terms and choice DNFs, with `⊓`, `neg` and `red`).
   A choice literal S is written as
   (c,θ,i) if S = {(c,θ,i)}, as ¬(c,θ,i) if S is the complement of
@@ -255,7 +255,7 @@ protected(X) :- ffp2(X).         % normal clause
   and a warning is printed.
 * **Explanations.** `expl(Q, K)` computes
   expl_P(Q) = mins(⋃ γ(C)) over the successful leaves. Here γ follows
-  Definition 3.7, with duals = mins(hits(ol(K))) (Definitions 3.3 and 3.4).
+  Definition 3.8, with duals = mins(hits(ol(K))) (Definitions 3.3 and 3.4).
   The hitting sets are generated keeping a partial set when it already hits
   the next set: like `hits` in the paper, this does not produce all the
   hitting sets, but it produces all the minimal ones.
@@ -324,16 +324,16 @@ $ swipl tests/run_tests.pl
 * `nl`: the natural language explanations (Figure 4 (c), hidden
   predicates, ¬_c a, the `none` alternative, fallbacks and wrong
   annotations).
-* `paper`: the probabilities and choice expressions of Examples 3.1, 3.5,
-  3.15 and 3.16, the labels of Figure 3, expl_P(Q), equation (c2) of
+* `paper`: the probabilities and choice expressions of Examples 3.1, 3.6,
+  3.16 and 3.17, the labels of Figure 3, expl_P(Q), equation (c2) of
   Section 4, the labels q(C_a) of the AND-trees in Section 4 (including
   ¬_c a), and the order of the explanations.
-* `simp`: (S1), (S2) and ω_γ(C) = ⟦C⟧ (Lemmas 3.8 and 3.9) on 600 random
+* `simp`: (S1), (S2) and ω_γ(C) = ⟦C⟧ (Lemmas 3.9 and 3.10) on 600 random
   choice expressions (with and without `merge`). Each expression is
   evaluated in every world.
 * `worlds`: SLPDNF against the enumeration of all the possible worlds, for
   the examples and for 60 random acyclic programs. For each query, the test
-  checks P(Q) and Theorem 3.17 world by world.
+  checks P(Q) and Theorem 3.18 world by world.
 
 ### Limitations
 
@@ -416,26 +416,27 @@ After changing `web/app.js` or `web/style.css`, increase the number `?v=N` in
 
 ## Lean 4 formalization (`lean4/`)
 
-The formalization covers the results of Section 3.2 of the paper. Atomic choices
+The formalization covers the results of Section 3.2 of the paper, as well as
+Theorems 3.18 and 4.3. Atomic choices
 are abstracted as the elements of a finite type `AC`, with a function
 `key : AC → Key` that gives the ground clause cθ of an atomic choice (cθ,i). A
 composite choice is a `Finset AC`, and a world is a composite choice with exactly
-one atomic choice for each key (`World`). Each of the three files starts with a
-comment that relates its definitions and theorems to the paper.
+one atomic choice for each key (`World`). Each file starts with a comment that
+relates its definitions and theorems to the paper.
 
 | Paper | File (`lean4/XPLP/`) | Main declarations |
 |---|---|---|
 | Duals (Definition 3.2), hitting sets (Definition 3.3) and duals(K) = mins(hits(K̄)) (Definition 3.4): both definitions of duals are equivalent | `ExplanationsDuals.lean` | `IsMinimalDual`, `IsInHits`, `IsInMins`, `IsInDuals2`, `duals_eq_duals2` |
 | Product ⊗ of sets of composite choices | `ChoiceAlgebra.lean` | `otimes`, `otimes_comm`, `otimes_assoc`, `otimes_union_left`, `otimes_union_right` |
-| Worlds of a set of composite choices, Lemma 3.8 | `ChoiceAlgebra.lean` | `worldsOf`, `worldsOf_empty`, `worldsOf_top`, `worldsOf_union`, `worldsOf_otimes`, `worldsOf_duals2`, `worldsOf_mins` |
-| Choice expressions (Definition 3.6) and γ (Definition 3.7) | `ChoiceAlgebra.lean` | `ChoiceExpr`, `sem` |
-| ⟦C⟧ and Lemma 3.9 | `ChoiceAlgebra.lean` | `exprWorlds`, `exprWorlds_bot`, `exprWorlds_top`, `exprWorlds_atom`, `exprWorlds_neg`, `exprWorlds_conj`, `exprWorlds_disj` |
-| Equivalence ∼ and Proposition 3.10 (congruence, Boolean algebra) | `ChoiceAlgebra.lean` | `ExprEquiv`, `ExprEquiv.neg`, `ExprEquiv.conj`, `ExprEquiv.disj`, the laws `assoc_disj`, …, `compl_conj`, `ChoiceQuot`, `ChoiceQuot.instBooleanAlgebra` |
-| Proposition 3.11 (double negation, De Morgan's laws) | `ChoiceAlgebra.lean` | `double_neg`, `demorgan_disj`, `demorgan_conj` |
-| Specification of the simplification function (Definition 3.12) | `Simplification.lean` | `IsSimplifier` |
-| Concrete simplification function (Definition 3.13) | `Simplification.lean` | `alts`, `nfConj`, `negTerm`, `nfNeg`, `red`, `nf`, `simplify` |
-| Proposition 3.14 | `Simplification.lean` | `simplify_sound` (S1), `simplify_detects_bot` (S2), `simplify_isSimplifier` |
-| Soundness and completeness of SLPDNF-resolution (Theorem 3.17), for ground programs with the leftmost selection rule and relative to SLDNF-resolution in each world | `Soundness.lean` | `GProg`, `clausesW`, `Succ`, `FFail`, `Eval`, `slpdnf_sound_complete`, `slpdnf_decided` |
+| Worlds of a set of composite choices, Lemma 3.9 | `ChoiceAlgebra.lean` | `worldsOf`, `worldsOf_empty`, `worldsOf_top`, `worldsOf_union`, `worldsOf_otimes`, `worldsOf_duals2`, `worldsOf_mins` |
+| Choice expressions (Definition 3.7) and γ (Definition 3.8) | `ChoiceAlgebra.lean` | `ChoiceExpr`, `sem` |
+| ⟦C⟧ and Lemma 3.10 | `ChoiceAlgebra.lean` | `exprWorlds`, `exprWorlds_bot`, `exprWorlds_top`, `exprWorlds_atom`, `exprWorlds_neg`, `exprWorlds_conj`, `exprWorlds_disj` |
+| Equivalence ∼ and Proposition 3.11 (congruence, Boolean algebra) | `ChoiceAlgebra.lean` | `ExprEquiv`, `ExprEquiv.neg`, `ExprEquiv.conj`, `ExprEquiv.disj`, the laws `assoc_disj`, …, `compl_conj`, `ChoiceQuot`, `ChoiceQuot.instBooleanAlgebra` |
+| Proposition 3.12 (double negation, De Morgan's laws) | `ChoiceAlgebra.lean` | `double_neg`, `demorgan_disj`, `demorgan_conj` |
+| Specification of the simplification function (Definition 3.13) | `Simplification.lean` | `IsSimplifier` |
+| Concrete simplification function (Definition 3.14) | `Simplification.lean` | `alts`, `nfConj`, `negTerm`, `nfNeg`, `red`, `nf`, `simplify` |
+| Proposition 3.15 | `Simplification.lean` | `simplify_sound` (S1), `simplify_detects_bot` (S2), `simplify_isSimplifier` |
+| Soundness and completeness of SLPDNF-resolution (Theorem 3.18), for ground programs with the leftmost selection rule and relative to SLDNF-resolution in each world | `Soundness.lean` | `GProg`, `clausesW`, `Succ`, `FFail`, `Eval`, `slpdnf_sound_complete`, `slpdnf_decided` |
 | Correctness of the transformation trp/trc (Theorem 4.3) | `Transformation.lean` | `Corr`, `trpProg`, `mem_model`, `trc`, `holds_trc`, `probExpr`, `probQuery`, `trc_correct` |
 | Not in the paper: soundness of rewriting with simplification and DNF rules, at any position and modulo AC | `ChoiceAlgebra.lean` | `simp_sound`, `dnf_sound` |
 

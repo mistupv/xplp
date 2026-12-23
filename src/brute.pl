@@ -14,7 +14,7 @@
          whether omega_s |= Q using the standard SLDNF interpreter
          (sldnf.pl) on the world omega_s;
       3. compares the result with SLPDNF: P(Q) and, for every world, the
-         statement of Theorem 3.17 (omega_s |= Q iff kappa ⊆ s for some
+         statement of Theorem 3.18 (omega_s |= Q iff kappa ⊆ s for some
          kappa in expl_P(Q)).
 
     Only for function-free programs with a small number of relevant
@@ -65,7 +65,7 @@ world_count(Query, N) :-
 check_query(Query) :-
     check_query(Query, R),
     R = result(NW, PB, PS, Bad),
-    format("~p: ~w worlds, P(brute force) = ~15g, P(SLPDNF) = ~15g, Theorem 3.17 fails in ~w world(s)~n",
+    format("~p: ~w worlds, P(brute force) = ~15g, P(SLPDNF) = ~15g, Theorem 3.18 fails in ~w world(s)~n",
            [Query, NW, PB, PS, Bad]).
 
 check_query(Query, result(NW, PB, PS, Bad)) :-

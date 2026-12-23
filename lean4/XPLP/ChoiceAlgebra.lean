@@ -17,20 +17,20 @@ Instead of proving each Boolean-algebra law separately on sets of composite
 choices, everything is reduced to the **set of worlds** that a set of
 composite choices covers, `worldsOf key K` (the paper's `ω_K`):
 
-* (H1) `worldsOf_union`  : `ω_{K₁ ∪ K₂} = ω_{K₁} ∪ ω_{K₂}`   (Lemma 3.8 (2))
-* (H2) `worldsOf_otimes` : `ω_{K₁ ⊗ K₂} = ω_{K₁} ∩ ω_{K₂}`   (Lemma 3.8 (3))
-* (H3) `worldsOf_duals2` : `ω_{duals(K)} = (ω_K)ᶜ`   (Lemma 3.8 (4); Poole's Lemma 4.8, proved here)
+* (H1) `worldsOf_union`  : `ω_{K₁ ∪ K₂} = ω_{K₁} ∪ ω_{K₂}`   (Lemma 3.9 (2))
+* (H2) `worldsOf_otimes` : `ω_{K₁ ⊗ K₂} = ω_{K₁} ∩ ω_{K₂}`   (Lemma 3.9 (3))
+* (H3) `worldsOf_duals2` : `ω_{duals(K)} = (ω_K)ᶜ`   (Lemma 3.9 (4); Poole's Lemma 4.8, proved here)
 
-together with `ω_∅ = ∅` and `ω_{{∅}} = all worlds` (Lemma 3.8 (1)). Hence the map
+together with `ω_∅ = ∅` and `ω_{{∅}} = all worlds` (Lemma 3.9 (1)). Hence the map
 `C ↦ ω_{γ(C)}` (`exprWorlds`) sends `∨, ∧, ¬, ⊥, ⊤` to `∪, ∩, ᶜ, ∅, univ`.
 Consequences:
 
-* every law of Propositions 3.10 and 3.11 is a propositional tautology
+* every law of Propositions 3.11 and 3.12 is a propositional tautology
   (`choice_tauto`);
 * `∼` is a congruence, and the quotient `ChoiceQuot key` *is* a Boolean algebra
   (a Mathlib `BooleanAlgebra` instance), obtained by pulling back the Boolean
   algebra of sets of worlds along an injective map;
-* `mins` never changes the represented worlds (`worldsOf_mins`, Lemma 3.8 (5)), so it is a
+* `mins` never changes the represented worlds (`worldsOf_mins`, Lemma 3.9 (5)), so it is a
   representation optimization only;
 * the simplification and DNF rules preserve the semantics when applied
   anywhere inside an expression and modulo associativity/commutativity.
@@ -175,7 +175,7 @@ omit [DecidableEq AC] [Fintype AC] [DecidableEq Key] in
     worldsOf key ({∅} : Finset (Finset AC)) = Set.univ := by
   ext ω; simp
 
-/-! ### (H3): duals are complements (Lemma 3.8 (4); Poole's Lemma 4.8) -/
+/-! ### (H3): duals are complements (Lemma 3.9 (4); Poole's Lemma 4.8) -/
 
 /-- **(H3)** `ω_{duals(K)} = (ω_K)ᶜ`: a world is covered by `duals(K)` iff it is not
 covered by `K`. This is Lemma 4.8 of Poole (2000), proved from scratch. -/
@@ -285,7 +285,7 @@ theorem demorgan_and (key : AC → Key) (K₁ K₂ : Finset (Finset AC)) :
 
 /-! ## Choice expressions -/
 
-/-- Choice expressions (Definition 3.6). -/
+/-- Choice expressions (Definition 3.7). -/
 inductive ChoiceExpr (AC : Type*) where
   | bot : ChoiceExpr AC
   | top : ChoiceExpr AC
@@ -295,7 +295,7 @@ inductive ChoiceExpr (AC : Type*) where
   | disj : ChoiceExpr AC → ChoiceExpr AC → ChoiceExpr AC
   deriving DecidableEq, Inhabited
 
-/-- `γ(C)`: the set of composite choices denoted by a choice expression (Definition 3.7). -/
+/-- `γ(C)`: the set of composite choices denoted by a choice expression (Definition 3.8). -/
 def sem (key : AC → Key) : ChoiceExpr AC → Finset (Finset AC)
   | .bot => ∅
   | .top => {∅}
@@ -308,7 +308,7 @@ theorem sem_neg (key : AC → Key) (c : ChoiceExpr AC) :
     sem key (.neg c) = computeDuals2 key (sem key c) := rfl
 
 /-- `ω_{γ(C)}` (`⟦C⟧` in the paper): the worlds denoted by a choice expression.
-The equations `exprWorlds_bot`, …, `exprWorlds_disj` below are Lemma 3.9. -/
+The equations `exprWorlds_bot`, …, `exprWorlds_disj` below are Lemma 3.10. -/
 def exprWorlds (key : AC → Key) (c : ChoiceExpr AC) : Set (World key) :=
   worldsOf key (sem key c)
 
@@ -376,7 +376,7 @@ macro "choice_tauto" : tactic =>
                Set.mem_compl_iff, Set.mem_univ, Set.mem_empty_iff_false];
              tauto))
 
-/-! ## Propositions 3.10 and 3.11: the laws -/
+/-! ## Propositions 3.11 and 3.12: the laws -/
 
 section Laws
 variable (key : AC → Key) (c c₁ c₂ c₃ : ChoiceExpr AC)
@@ -488,7 +488,7 @@ theorem toWorlds_himp (x y : ChoiceQuot key) :
   change toWorlds key (xᶜ ⊔ y) = _
   rw [toWorlds_sup, toWorlds_compl, himp_eq, sup_comm]
 
-/-- **Proposition 3.10**: `⟨C̃, ∧, ∨, ¬, ⊤, ⊥⟩` is a Boolean algebra. -/
+/-- **Proposition 3.11**: `⟨C̃, ∧, ∨, ¬, ⊤, ⊥⟩` is a Boolean algebra. -/
 instance instBooleanAlgebra : BooleanAlgebra (ChoiceQuot key) :=
   Function.Injective.booleanAlgebra (toWorlds key) (toWorlds_injective key) Iff.rfl Iff.rfl
     (toWorlds_sup key) (toWorlds_inf key) (toWorlds_top key) (toWorlds_bot key)

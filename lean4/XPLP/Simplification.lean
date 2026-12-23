@@ -9,13 +9,13 @@ that the corresponding branch can be pruned, and (2) to keep choice expressions 
 simple as possible, since they are used to produce explanations.
 
 The correctness of SLPDNF-resolution only depends on two properties of the
-simplification function `f` (`IsSimplifier`, Definition 3.12):
+simplification function `f` (`IsSimplifier`, Definition 3.13):
 
 * (S1) `f c ∼ c` (it preserves the represented worlds), and
 * (S2) if `c` represents no world, then `f c = ⊥` (inconsistency is detected).
 
-We then give a concrete simplification function, `simplify` (Definition 3.13), and
-prove that it satisfies (S1) and (S2) (Proposition 3.14, `simplify_isSimplifier`).
+We then give a concrete simplification function, `simplify` (Definition 3.14), and
+prove that it satisfies (S1) and (S2) (Proposition 3.15, `simplify_isSimplifier`).
 It works on *choice DNFs*: finite sets of *choice terms*, read as disjunctions. A
 choice term is represented by the set of atomic choices it *allows*: a world
 satisfies the choice term `t` iff all its atomic choices belong to `t`. In the

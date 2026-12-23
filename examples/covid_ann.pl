@@ -1,4 +1,4 @@
-% Running example of the paper (Examples 3.5 and 3.16), with annotations
+% Running example of the paper (Examples 3.6 and 3.17), with annotations
 % for generating natural language explanations (Section 4).
 %
 % Annotations have the form

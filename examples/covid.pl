@@ -1,4 +1,4 @@
-% Running example of the paper (Examples 3.4 and 3.13).
+% Running example of the paper (Examples 3.6 and 3.17).
 % The probabilistic clauses are numbered c1,...,c6 in order of appearance.
 %
 % ?- load_lpad('examples/covid.pl'), proofs(covid(p1)).

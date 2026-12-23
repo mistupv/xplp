@@ -5,7 +5,7 @@ import XPLP.Simplification
 # Soundness and completeness of SLPDNF-resolution (Theorem 3.18)
 
 We formalize SLPDNF-resolution for **ground** LPADs and prove that, for every
-simplification function (Definition 3.12, `IsSimplifier`), a world belongs to the
+simplification function (Definition 3.13, `IsSimplifier`), a world belongs to the
 worlds of the computed explanations iff the query succeeds, in that world, by
 SLDNF-resolution:
 

@@ -13,14 +13,14 @@
     Choice expressions
       top | bot | ac(K,Vals,I) | neg(E) | and(E1,E2) | or(E1,E2)
 
-    Choice DNFs (Definition 3.13)
+    Choice DNFs (Definition 3.14)
       A choice literal for a ground clause K-Vals is a set S of alternatives
       (an ordered list of indices); it holds in a world when the alternative
       selected for the ground clause belongs to S. A choice term is an
       ordered list of Key-S pairs (at most one per ground clause) and
       represents their conjunction; a choice DNF is a list of choice terms
       and represents their disjunction. nf/2, red/2 and render/2 follow
-      Definition 3.13 of the paper, so that simp(C) = render(nf(C)).
+      Definition 3.14 of the paper, so that simp(C) = render(nf(C)).
       (These are the signed literals and signed normal forms of signed
       logic, where each ground clause is a multi-valued variable.)
 
@@ -95,7 +95,7 @@ or_list([E|Es], or(E, R)) :- or_list(Es, R).
 
 %!  simp(+E, -S)
 %
-%   The simplification function of Definition 3.13 (Proposition 3.14).
+%   The simplification function of Definition 3.14 (Proposition 3.15).
 
 simp(E, S) :-
     nf(E, T),
@@ -264,7 +264,7 @@ equivalent(E1, E2) :-
 
 %!  gamma(+E, -K)
 %
-%   The set of composite choices of a choice expression (Definition 3.7).
+%   The set of composite choices of a choice expression (Definition 3.8).
 %   Sets are represented as ordered lists.
 
 gamma(bot, []) :- !.
@@ -490,7 +490,7 @@ cc_string(Kappa, S) :-
 
     The following functions return choice DNFs that are equivalent to the
     given one (so that they are simplification functions in the sense of
-    Definition 3.12 when composed with nf/2), and are used to present the
+    Definition 3.13 when composed with nf/2), and are used to present the
     labels of negative literals in explanations (see slpdnf.pl, options
     label_form and label_context):
 
