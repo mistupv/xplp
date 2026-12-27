@@ -279,6 +279,32 @@ test(wrong_annotation, [setup(tmp_bad(F)), cleanup(delete_file(F))]) :-
         erase(Ref)),
     \+ lpad:annotation(_, bad(_), _, _).
 
+%   A clause also selects a head when its body is false: then, the atomic
+%   choice cannot be written as the atom itself (here, l and r are false when
+%   b is false).
+test(selected_but_not_derived) :-
+    P = "b:0.5.\nl:0.5 ; r:0.5 :- b.\nx:0.5.\na :- l, x.\na :- r, \\+ x.\n",
+    and_tree_text(P, \+ a, T),
+    once(sub_string(T, _, _, _, "¬b ∧ l_c2 ∧ x ∨ l_c2 ∧ ¬x ∨ ¬b ∧ r_c2 ∧ ¬x ∨ r_c2 ∧ x")),
+    sentences_ok(\+ a, 100),
+    labels_ok(\+ a),
+    %   the body always holds, or it holds in the context of the label
+    and_tree_text("d.\nl:0.5 ; r:0.5 :- d.\na :- l.\n", \+ a, T1),
+    once(sub_string(T1, _, _, _, "⇐  r")),
+    and_tree_text("b:0.5.\nl:0.5 ; r:0.5 :- b.\na :- b, l.\n", (b, \+ a), T2),
+    once(sub_string(T2, _, _, _, "⇐  r")).
+
+%   The tree of an atom (or of a body) that is only needed to read a choice
+%   may be infinite: then, the exact reading is used, and the conditions of
+%   the clause are not stated.
+test(incomplete_auxiliary_trees) :-
+    P = "a:0.5 ; b:0.5.\nb:0.6 :- \\+ p.\np :- p.\n",
+    nl_text(P, \+ a, Out),
+    once(sub_string(Out, _, _, 0, "   not a because\n      rule c1 concluded that b\n")),
+    \+ slpdnf:atom_dnf(b, _),
+    \+ slpdnf:body_dnf(2-[], _),
+    slpdnf:atom_dnf(a, _).
+
 :- end_tests(nl).
 
 tmp_program(F) :-

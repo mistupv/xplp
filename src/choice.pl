@@ -48,6 +48,7 @@
             equivalent/2,             % +E1, +E2
             q/2,                      % +E, -QE
             q/3,                      % +E, +A, -QE
+            q/4,                      % +E, +A, +X, -QE
             ce_string/2,              % +E, -String
             ac_string/2,              % +AC, -String
             cc_string/2,              % +Composite, -String
@@ -375,6 +376,7 @@ condition(Key, I, Term, T1) :-
 
 %!  q(+E, -QE)
 %!  q(+E, +A, -QE)
+%!  q(+E, +A, +X, -QE)
 %
 %   Replace each atomic choice (c,theta,i) by the corresponding head h_i
 %   theta (Section 4). The "none" alternative is replaced by the conjunction
@@ -391,46 +393,55 @@ condition(Key, I, Term, T1) :-
 %   this way. If c has variables that do not occur in its head h_i, several
 %   instances of c may have the head H; then, we use sel(c, theta, H) and
 %   negc(c, theta, H), printed as H_c{X/t,...} and ¬_c{X/t,...} H.
+%   Moreover, c theta also selects a head when its body is false. In q/4, X
+%   is the list of atomic choices that must be written as sel or negc for
+%   this reason (see slpdnf:shown_labels/3).
 
 q(E, Q) :-
     q(E, '$none', Q).
 
-q(top, _, top) :- !.
-q(bot, _, bot) :- !.
-q(ac(K,V,I), A, Q) :- !,
+q(E, A, Q) :-
+    q(E, A, [], Q).
+
+q(top, _, _, top) :- !.
+q(bot, _, _, bot) :- !.
+q(ac(K,V,I), A, X, Q) :- !,
     clause_heads(K, V, Heads),
     (   nth1(I, Heads, H)
-    ->  pos_head(K, V, I, A, H, Q)
-    ;   findall(N, ( nth1(J, Heads, H), neg_head(K, V, J, A, H, N) ), Ns),
+    ->  pos_head(K, V, I, A, X, H, Q)
+    ;   findall(N, ( nth1(J, Heads, H), neg_head(K, V, J, A, X, H, N) ), Ns),
         and_list(Ns, Q)
     ).
-q(neg(ac(K,V,I)), A, Q) :- !,
+q(neg(ac(K,V,I)), A, X, Q) :- !,
     clause_heads(K, V, Heads),
     (   nth1(I, Heads, H)
-    ->  neg_head(K, V, I, A, H, Q)
-    ;   findall(P, ( nth1(J, Heads, H), pos_head(K, V, J, A, H, P) ), Ps),
+    ->  neg_head(K, V, I, A, X, H, Q)
+    ;   findall(P, ( nth1(J, Heads, H), pos_head(K, V, J, A, X, H, P) ), Ps),
         or_list(Ps, Q)
     ).
-q(neg(E), A, neg(Q)) :- !, q(E, A, Q).
-q(and(E1,E2), A, and(Q1,Q2)) :- !, q(E1, A, Q1), q(E2, A, Q2).
-q(or(E1,E2), A, or(Q1,Q2)) :- q(E1, A, Q1), q(E2, A, Q2).
+q(neg(E), A, X, neg(Q)) :- !, q(E, A, X, Q).
+q(and(E1,E2), A, X, and(Q1,Q2)) :- !, q(E1, A, X, Q1), q(E2, A, X, Q2).
+q(or(E1,E2), A, X, or(Q1,Q2)) :- q(E1, A, X, Q1), q(E2, A, X, Q2).
 
 clause_heads(K, V, Heads) :-
     pc(K, Vars, Heads, _, _),
     Vars = V.
 
-pos_head(K, V, I, A, H, Q) :-
-    (   H \== A,
-        only_clause(K, I, H)
+pos_head(K, V, I, A, X, H, Q) :-
+    (   plain_head(K, V, I, A, X, H)
     ->  Q = atom(H)
     ;   head_determines_instance(K, I)
     ->  Q = sel(K, atom(H))
     ;   Q = sel(K, V, atom(H))
     ).
 
-neg_head(K, V, I, A, H, Q) :-
-    (   H \== A,
-        only_clause(K, I, H)
+plain_head(K, V, I, A, X, H) :-
+    H \== A,
+    only_clause(K, I, H),
+    \+ memberchk(ac(K,V,I), X).
+
+neg_head(K, V, I, A, X, H, Q) :-
+    (   plain_head(K, V, I, A, X, H)
     ->  Q = neg(atom(H))
     ;   head_determines_instance(K, I)
     ->  Q = negc(K, atom(H))

@@ -35,11 +35,12 @@ worlds, i.e., property (S1) of Definition 3.13 (`PreservesWorlds`):
 
 `eval_worlds` is the invariant proved by induction on SLPDNF-trees: the successful
 leaves below a node `⟨Q, C⟩` represent the worlds of `C` where `Q` is true.
-`slpdnf_sound_complete` is Theorem 3.18. `slpdnf_sldnf` and `slpdnf_decided` relate
-SLPDNF-resolution with SLDNF-resolution: if the SLPDNF-tree of a query is finite, then,
-in every world, the query either succeeds (iff the world is represented by some
-successful leaf) or finitely fails by SLDNF-resolution. Hence, SLDNF-resolution is
-sound and complete for this query (`succ_iff_holds`).
+`slpdnf_sound_complete` is Theorem 3.18. `slpdnf_sldnf`, `slpdnf_decided` and
+`slpdnf_finite_sldnf` relate SLPDNF-resolution with SLDNF-resolution: if the SLPDNF-tree
+of a query is finite, then, in every world, the query either succeeds (iff the world is
+represented by some successful leaf) or finitely fails by SLDNF-resolution and, moreover,
+its (completely extended) SLDNF-tree is finite (`FiniteSLDNF`), including the subsidiary
+trees. Hence, SLDNF-resolution is sound and complete for this query (`succ_iff_holds`).
 -/
 
 namespace ChoiceAlgebra
@@ -527,12 +528,79 @@ theorem slpdnf_sldnf (hs : PreservesWorlds key simp) {Q : List (Lit Atom)}
   rw [(eval_ok hs h w).1]
   simp
 
-/-- If the SLPDNF-tree for `Q` is finite, then the SLDNF-tree for `Q` is finite in every
-world: `Q` either succeeds or finitely fails. -/
+/-- If the SLPDNF-tree for `Q` is finite, then, in every world, `Q` either succeeds or
+finitely fails. -/
 theorem slpdnf_decided (hs : PreservesWorlds key simp) {Q : List (Lit Atom)}
     {E : List (ChoiceExpr AC)} (h : Eval key P simp Q .top E) (w : World key) :
     Succ key P w Q ∨ FFail key P w Q :=
   (eval_ok hs h w).2 (by simp)
+
+/-- `FiniteSLDNF key P w Q`: the completely extended (leftmost) SLDNF-tree for `Q` in the
+normal program of world `w` is finite. A positive literal has a child for each clause, and
+all of them must have finite trees. A negative literal requires a finite subsidiary tree
+in both cases; the tree continues only if this subsidiary tree finitely fails. This is
+stronger than `Succ ∨ FFail`, since a query may succeed even if its tree has infinite
+branches (e.g., `p` in the program `p. p ← p.`). -/
+inductive FiniteSLDNF (key : AC → Key) (P : GProg Atom AC Key) (w : World key) :
+    List (Lit Atom) → Prop
+  | nil : FiniteSLDNF key P w []
+  | pos {a : Atom} {Q : List (Lit Atom)} :
+      (∀ b ∈ clausesW key P w a, FiniteSLDNF key P w (b ++ Q)) →
+      FiniteSLDNF key P w (.pos a :: Q)
+  | negS {a : Atom} {Q : List (Lit Atom)} :
+      FiniteSLDNF key P w [.pos a] → Succ key P w [.pos a] →
+      FiniteSLDNF key P w (.neg a :: Q)
+  | negF {a : Atom} {Q : List (Lit Atom)} :
+      FiniteSLDNF key P w [.pos a] → FFail key P w [.pos a] → FiniteSLDNF key P w Q →
+      FiniteSLDNF key P w (.neg a :: Q)
+
+/-- If `a` finitely fails in a world of `C`, this world is kept by the step that resolves
+`¬a`, so the step cannot be pruned. -/
+theorem mem_negative_step (hs : PreservesWorlds key simp)
+    {w : World key} {a : Atom} {C : ChoiceExpr AC} {Ea : List (ChoiceExpr AC)}
+    (ha : Eval key P simp [.pos a] .top Ea) (hw : w ∈ exprWorlds key C)
+    (hf : FFail key P w [.pos a]) :
+    w ∈ exprWorlds key (simp (.conj C (simp (.neg (orList Ea))))) := by
+  rw [mem_simp hs, exprWorlds_conj, Set.mem_inter_iff, mem_simp hs, exprWorlds_neg,
+    Set.mem_compl_iff, mem_exprWorlds_orList, slpdnf_sldnf hs ha w]
+  exact ⟨hw, (succ_ffail_exclusive key P w).2 hf⟩
+
+/-- In every world of `C`, the SLDNF-tree below a node `⟨Q, C⟩` is finite. -/
+theorem eval_finite_sldnf (hs : PreservesWorlds key simp) {Q : List (Lit Atom)}
+    {C : ChoiceExpr AC} {E : List (ChoiceExpr AC)} (h : Eval key P simp Q C E)
+    (w : World key) : w ∈ exprWorlds key C → FiniteSLDNF key P w Q := by
+  refine Eval.rec
+    (motive_1 := fun Q C _ _ => w ∈ exprWorlds key C → FiniteSLDNF key P w Q)
+    (motive_2 := fun rs _ _ => ∀ r ∈ rs, w ∈ exprWorlds key r.2 → FiniteSLDNF key P w r.1)
+    ?_ ?_ ?_ ?_ ?_ ?_ h
+  · intro _ _; exact .nil
+  · intro a Q C E _ ih hw
+    refine .pos fun b hb => ?_
+    obtain ⟨r, hr, hrb, hwr⟩ := resolvent_of_clause (Q := Q) hs hw hb
+    exact hrb ▸ ih r hr hwr
+  · intro a Q C Ea E ha _ _ ihSub ihQ hw
+    have hfin := ihSub (by simp)
+    rcases slpdnf_decided hs ha w with hsa | hfa
+    · exact .negS hfin hsa
+    · exact .negF hfin hfa (ihQ (mem_negative_step hs ha hw hfa))
+  · intro a Q C Ea ha heq ihSub hw
+    rcases slpdnf_decided hs ha w with hsa | hfa
+    · exact .negS (ihSub (by simp)) hsa
+    · have hmem := mem_negative_step hs ha hw hfa
+      rw [heq, exprWorlds_bot] at hmem
+      exact False.elim hmem
+  · intro r hr; cases hr
+  · intro Q C rs E Es _ _ ih1 ih2 r hr hw
+    rcases List.mem_cons.1 hr with rfl | hr
+    · exact ih1 hw
+    · exact ih2 r hr hw
+
+/-- If the SLPDNF-tree for `Q` is finite, then the (completely extended) SLDNF-tree for `Q`
+is finite in every world. -/
+theorem slpdnf_finite_sldnf (hs : PreservesWorlds key simp) {Q : List (Lit Atom)}
+    {E : List (ChoiceExpr AC)} (h : Eval key P simp Q .top E) (w : World key) :
+    FiniteSLDNF key P w Q :=
+  eval_finite_sldnf hs h w (by simp)
 
 /-- Hence, if the SLPDNF-tree for `Q` is finite, SLDNF-resolution is sound and complete
 for `Q` in every world. -/

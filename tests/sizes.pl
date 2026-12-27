@@ -14,6 +14,8 @@
       Label     the number of terms of the simplified label of the edge from
                 \+ a in the AND-tree
       Sentence  the number of alternatives in natural language
+                (before omitting any item: a literal that is shown without
+                reasons counts as one alternative)
 
     Then, it prints the total numbers for the queries (and their negations)
     of N random programs (200 by default; the same ones as in

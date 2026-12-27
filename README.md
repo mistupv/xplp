@@ -182,17 +182,25 @@ of the paper), using annotations in the comments of the program:
   test of p2 was positive but rule c1 did not trigger". The AND-trees of
   `explain/1` are not affected.
 * An atomic choice (c,θ,i) only says that the ground clause cθ selects its
-  head h_iθ, but h_iθ may also be true because of another clause. Hence, a
-  choice (c,θ,i) of a label is only read as "h_iθ" if this preserves the
-  worlds of the proof; otherwise, the clause is mentioned: "rule c concluded
-  that ..." (or "rule c selected ..." if its body may be false). Similarly,
-  ¬(c,θ,i) is read as the negation of h_iθ or, otherwise, as "rule c did not
-  conclude that ...". For instance, for `a:0.5 ; b:0.5. b:0.6.`, "a is false
+  head h_iθ, but h_iθ may also be true because of another clause, or false
+  because the body of cθ is false. Hence, a choice (c,θ,i) of a label is only
+  read as "h_iθ" if this preserves the worlds of the proof; otherwise, the
+  clause is mentioned: "rule c concluded that ..." (c selects h_iθ and its
+  body is true) if this preserves the worlds of the proof, and "rule c
+  selected ..." in any other case. Similarly, ¬(c,θ,i) is read as the negation
+  of h_iθ, "rule c did not conclude that ...", or "rule c did not select ...".
+  For instance, for `a:0.5 ; b:0.5. b:0.6.`, "a is false
   because rule c1 concluded that b" (both a and b can be true), but for
   `d:0.7. d:0.2. a :- d.`, "a is false because d is false". If one of these
   literals already implies the label, the other ones are omitted. This is
-  checked with the choice expressions of the proofs of h_iθ (see
-  `nl_groups/5` in `src/slpdnf.pl`).
+  checked with the choice expressions of the proofs of h_iθ and of the body
+  of cθ (see `nl_groups/5` in `src/slpdnf.pl`). If their SLPDNF-trees are not
+  complete, these readings are not used and the conditions of c are not
+  stated.
+* The sentences represent exactly the worlds of each proof (cf. Proposition
+  4.7 of the paper) before omitting any item, i.e., the items ¬_c a mentioned
+  above and the predicates hidden with `%!hide`. An explanation with hidden
+  predicates may thus hold in more worlds than the proof.
 * If a proof uses a clause c and there is another clause with the same ground
   head and body, both proofs look the same, so the clause is also shown:
   "a (rule c1)".
@@ -305,7 +313,12 @@ protected(X) :- ffp2(X).         % normal clause
   the head a, so the instance is also shown, e.g.,
   ¬_c2{X/p1,Y/p2} covid(p1). The same notation is used for any other atom h
   that occurs in the head of several ground clauses: ¬_c h for ¬(c,θ,i), and
-  h_c ("clause c selects h") for (c,θ,i). If two proofs only differ in the
+  h_c ("clause c selects h") for (c,θ,i). It is also used if there is only one
+  clause with head h but its body may be false, unless replacing the choice by
+  "h is true" preserves the worlds of the label in its context. E.g., for
+  `b:0.5. l:0.5 ; r:0.5 :- b. x:0.5. a :- l, x. a :- r, \+ x.`, the label of
+  ¬a contains l_c2 ∧ ¬x: when b is false, clause c2 may select l, but l is
+  false. If two proofs only differ in the
   clause used for a positive atom (same ground head and body), the clause is
   shown next to the atom. The
   `none` alternative is written as the conjunction of the negated heads of
@@ -376,9 +389,10 @@ $ swipl tests/run_tests.pl
   `merge`). For each query, the test checks P(Q) and Theorem 3.18 world by
   world. Moreover, the labels and the alternatives of the natural language
   explanations are checked to preserve the choice expression of each proof,
-  and their sentences to be true exactly in the worlds of the proof (this is
-  checked world by world, if there are at most 2000), for the examples and
-  for 40 random programs.
+  and the labels shown in the AND-trees and the sentences (before omitting
+  any item) to be true exactly in the worlds of the proof (this is checked
+  world by world, if there are at most 2000), for the examples and for 40
+  random programs.
 
 The tests with more random programs of Section 5 of the paper (1000 programs
 for the comparison with the possible worlds, and 200 for the explanations)
@@ -398,6 +412,11 @@ query) are checked.
   finite. A negative loop (an atom that depends negatively on itself) is
   reported as an error. Derivations longer than `max_depth` are cut (see
   "Incomplete computations" above).
+* The heads of each ground clause should be pairwise different, as in the
+  paper: otherwise, the probabilities are correct, but the explanations do not
+  say which of the alternatives with the same head is selected. E.g.,
+  `p(X):0.2 ; p(Y):0.3 :- edge(X,Y).` with `edge(a,a).` gives two proofs of
+  `p(a)` with the same text.
 * γ, `expl` and the probability computation are exponential in the worst
   case. They are fine for small examples.
 * `brute.pl` only works for function-free programs with a small number of
@@ -494,7 +513,7 @@ relates its definitions and theorems to the paper.
 | Concrete simplification function (Definition 3.14) | `Simplification.lean` | `alts`, `nfConj`, `negTerm`, `nfNeg`, `red`, `nf`, `simplify` |
 | Proposition 3.15 | `Simplification.lean` | `simplify_sound` (S1), `simplify_detects_bot` (S2), `simplify_isSimplifier` |
 | Soundness and completeness of SLPDNF-resolution (Theorem 3.18), for ground programs with the leftmost selection rule and a supported model of each world | `Soundness.lean` | `GProg`, `clausesW`, `Holds`, `IsSupported`, `Eval`, `PreservesWorlds`, `eval_worlds` (the invariant), `slpdnf_sound_complete` |
-| Relation with SLDNF-resolution in each world (remark after Theorem 3.18) | `Soundness.lean` | `Succ`, `FFail`, `slpdnf_sldnf`, `slpdnf_decided`, `succ_iff_holds` |
+| Relation with SLDNF-resolution in each world (remark after Theorem 3.18) | `Soundness.lean` | `Succ`, `FFail`, `slpdnf_sldnf`, `slpdnf_decided`, `FiniteSLDNF`, `slpdnf_finite_sldnf`, `succ_iff_holds` |
 | Correctness of the transformation trp/trc (Theorem 4.3) | `Transformation.lean` | `Corr`, `trpProg`, `mem_model`, `trc`, `holds_trc`, `probExpr`, `probQuery`, `trc_correct` |
 | Probability of a query (Corollary 4.4), for ground programs | `Transformation.lean` | `queryProb`, `prob_query` |
 | Simplification of the labels of negative literals (Proposition 4.7), for ground programs | `Labels.lean` | `Deriv`, `deriv_worlds`, `LabelStep`, `labelStep_worlds`, `labels_worlds` |

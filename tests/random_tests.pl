@@ -13,8 +13,9 @@
       - M random programs (200 by default): for each query and its negation,
         the labels and the alternatives of the natural language explanations
         preserve the choice expression of each proof and, if there are at
-        most 2000 worlds, their sentences are true exactly in the worlds of
-        the proof.
+        most 2000 worlds, the labels shown in the AND-trees and the sentences
+        (before omitting any item) are true exactly in the worlds of the
+        proof.
 
     Only the queries with at most 20000 worlds (considering only the ground
     clauses that are relevant for the query) are checked. The programs with

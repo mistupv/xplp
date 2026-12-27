@@ -11,17 +11,19 @@ single SLPDNF-derivation, as opposed to `Eval`, which represents a complete tree
 In Section 4 of the paper, these labels are replaced by simpler ones before showing the
 proof to the user. A label is a disjunction of terms, and it is simplified relative to its
 context `ctx`: the conjunction of the atomic choices of the positive steps and the
-(current) labels of the other negative literals. We consider the following steps
-(`LabelStep`), where `L` is the label to be simplified:
+(current) labels of the other negative literals. We consider the three steps of Section 4
+(`LabelStep`), where `L` is the label to be simplified and the list of disjuncts
+initially contains the terms of `L`:
 
-* `replace`: a term `t` is replaced by some `r` that implies `L` in the context, if the
-  worlds of `t` are still represented. E.g., `r` is obtained by removing some choice
-  literals of `t`, or by reading a choice literal `(c,θ,i)` as "`hᵢθ` is true", i.e., as the
-  choice expression of the proofs of `hᵢθ`;
-* `remove`: a term `t` is removed if its worlds are represented by the other ones (in
+* `replace`: a disjunct `t` is replaced by some `r` that implies `L` in the context, if
+  the worlds of `t` are still represented. E.g., `r` is obtained by removing some choice
+  literals of `t`, or by reading a choice literal `(c,θ,i)` as "`hᵢθ` is true", i.e., as
+  the choice expression of the proofs of `hᵢθ`;
+* `remove`: a disjunct `t` is removed if its worlds are represented by the other ones (in
   particular, if it is inconsistent with the context);
-* `split`: a term `t` is replaced by the terms `t ∧ S₁`, …, `t ∧ Sₖ`, where every world
-  belongs to some `Sᵢ` (case analysis on the alternatives of a ground clause).
+* `split`: a disjunct `t` is replaced by `t ∧ S₁`, …, `t ∧ Sₖ`, where every world belongs
+  to some `Sᵢ` (e.g., case analysis on the alternatives of a ground clause, or on whether
+  its body is true).
 
 `labels_worlds` proves that the worlds represented by the choice expression of the
 derivation do not change if its labels are simplified one after the other (Proposition 4.7).

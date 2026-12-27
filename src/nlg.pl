@@ -318,11 +318,17 @@ item_sentence(negc(K, "", E), S) :- !,
 item_sentence(negc(K, Th, atom(H)), S) :- !,
     pos_sentence(H, P),
     format(string(S), "rule c~w (with ~w) did not conclude that ~w", [K, Th, P]).
-item_sentence(sel(K, E), S) :- !,
+item_sentence(notsel(K, Th, atom(H)), S) :- !,
+    pos_sentence(H, P),
+    (   Th == ""
+    ->  format(string(S), "rule c~w did not select \"~w\"", [K, P])
+    ;   format(string(S), "rule c~w (with ~w) did not select \"~w\"", [K, Th, P])
+    ).
+item_sentence(sel(K, E), S) :- !,                % from a label, see and_items/2
+    item_sentence(selected(K, "", E), S).
+item_sentence(sel(K, "", E), S) :- !,
     item_sentence(E, P),
     format(string(S), "rule c~w concluded that ~w", [K, P]).
-item_sentence(sel(K, "", E), S) :- !,
-    item_sentence(sel(K, E), S).
 item_sentence(sel(K, Th, E), S) :- !,
     item_sentence(E, P),
     format(string(S), "rule c~w (with ~w) concluded that ~w", [K, Th, P]).

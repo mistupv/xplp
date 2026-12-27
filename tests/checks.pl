@@ -8,9 +8,11 @@
                            the alternatives of the natural language
                            explanations preserve the choice expression of
                            each proof (Proposition 4.7).
-    sentences_ok(+Q, +Max) The sentences of the natural language explanations
-                           are true exactly in the worlds of the proof (only
-                           if there are at most Max relevant worlds).
+    sentences_ok(+Q, +Max) The labels of the AND-tree and the sentences of the
+                           natural language explanations (before omitting
+                           any item) are true exactly in the worlds of the
+                           proof (only if there are at most Max relevant
+                           worlds).
     random_program_check(+Seed, +Max, ?Q, :Goal)
                            Goal succeeds for every ground atom Q of a random
                            program with at most Max relevant worlds.
@@ -66,9 +68,11 @@ labels_ok(Q) :-
              and_list(Es2, E2),
              equivalent(E2, C) )).
 
-%   The sentences of the natural language explanations are true exactly in
-%   the worlds of the proof: this is checked in every world, where the truth
-%   of the atoms is computed with the SLDNF interpreter (see brute.pl).
+%   The labels of the AND-tree and the sentences of the natural language
+%   explanations are true exactly in the worlds of the proof: this is checked
+%   in every world, where the truth of the atoms is computed with the SLDNF
+%   interpreter (see brute.pl). It is checked for the readings of the items,
+%   i.e., before omitting those that are hidden or just a matter of chance.
 sentences_ok(Q, MaxWorlds) :-
     slpdnf_leaves(Q, Leaves),
     forall(member(leaf(_, C, Tr, _), Leaves),
@@ -77,7 +81,10 @@ sentences_ok(Q, MaxWorlds) :-
              slpdnf:proof_cases(Tr, Labels, Cases),
              findall(A-Gs, ( member(Id-Gs, Cases),
                              memberchk(rs(Id, neg(A), _, _), Tr) ), Negs),
-             findall(H, ( member(_-Gs, Negs), member(G, Gs), group_atom(G, H) ), Hs0),
+             slpdnf:shown_labels(Tr, Labels, QLabels),
+             pairs_values(QLabels, QEs),
+             findall(H, ( member(_-Gs, Negs), member(G, Gs), group_atom(G, H)
+                        ; member(QE, QEs), label_atom(QE, H) ), Hs0),
              sort(Hs0, Hs),
              foldl([H, Q0, (Q0, H)]>>true, Hs, Q, QHs),
              brute:relevant_clauses(QHs, Insts),
@@ -92,6 +99,11 @@ sentences_ok(Q, MaxWorlds) :-
                                      ( member(G, Gs), group_true(A, S, G) ))
                           ->  B == true
                           ;   B == false
+                          ),
+                          (   subset(ACs, S),
+                              forall(member(QE, QEs), label_true(S, QE))
+                          ->  B == true
+                          ;   B == false
                           ) ))
              ) )).
 
@@ -103,21 +115,51 @@ reading_atom(atom(H), H).
 reading_atom(neg(E), H) :- reading_atom(E, H).
 reading_atom(or(E1, E2), H) :- ( reading_atom(E1, H) ; reading_atom(E2, H) ).
 
+%   The atoms and the truth of a label as it is shown in the AND-tree.
+label_atom(atom(H), H).
+label_atom(neg(E), H) :- label_atom(E, H).
+label_atom(and(E1, E2), H) :- ( label_atom(E1, H) ; label_atom(E2, H) ).
+label_atom(or(E1, E2), H) :- ( label_atom(E1, H) ; label_atom(E2, H) ).
+
+label_true(_, top) :- !.
+label_true(_, atom(H)) :- !, lits_true([pos(H)]).
+label_true(S, neg(E)) :- !, \+ label_true(S, E).
+label_true(S, and(E1, E2)) :- !, label_true(S, E1), label_true(S, E2).
+label_true(S, or(E1, E2)) :- !, ( label_true(S, E1) -> true ; label_true(S, E2) ).
+label_true(S, sel(K, atom(H))) :- !, selects(S, K, _, H).
+label_true(S, sel(K, V, atom(H))) :- !, selects(S, K, V, H).
+label_true(S, negc(K, E)) :- !, \+ label_true(S, sel(K, E)).
+label_true(S, negc(K, V, E)) :- !, \+ label_true(S, sel(K, V, E)).
+
+selects(S, K, V, H) :-
+    member(ac(K, V, I), S),
+    slpdnf:clause_instance(K, V, Heads, _),
+    nth1(I, Heads, H1),
+    H1 == H, !.
+
 group_true(A, S, grp(Items, Stated, _)) :-
-    forall(member(It, Items), item_true(S, It)),
+    forall(member(It, Items), item_true(A, S, It)),
     forall(member(K-V, Stated),
            ( slpdnf:clause_instance(K, V, Heads, Body),
              lits_true(Body),
              memberchk(ac(K, V, I), S),
              \+ ( nth1(I, Heads, H), H == A ) )), !.
 
-item_true(_, it(_, _, atom(H))) :- lits_true([pos(H)]).
-item_true(_, it(_, _, or(E1, E2))) :-
-    ( item_true(_, it(_, _, E1)) ; item_true(_, it(_, _, E2)) ), !.
-item_true(_, it(_, _, neg(atom(H)))) :- lits_true([neg(H)]).
-item_true(S, it((K-V)-neg(J), _, negc(_, _, _))) :-
-    memberchk(ac(K, V, I), S), I =\= J.
-item_true(S, it((K-V)-pos(Set), _, R)) :-
+item_true(_, _, it(_, _, atom(H))) :- lits_true([pos(H)]).
+item_true(_, _, it(_, _, or(E1, E2))) :-
+    ( item_true(_, _, it(_, _, E1)) ; item_true(_, _, it(_, _, E2)) ), !.
+item_true(_, _, it(_, _, neg(atom(H)))) :- lits_true([neg(H)]).
+item_true(A, S, it((K-V)-neg(J), _, R)) :-
+    ( R = negc(_, _, _) ; R = notsel(_, _, _) ), !,
+    memberchk(ac(K, V, I), S),
+    (   I =\= J
+    ->  true
+    ;   R = negc(_, _, atom(H)),               % c did not conclude H
+        H \== A,
+        slpdnf:clause_instance(K, V, _, Body),
+        \+ lits_true(Body)
+    ).
+item_true(_, S, it((K-V)-pos(Set), _, R)) :-
     memberchk(ac(K, V, I), S), memberchk(I, Set),
     (   R = sel(_, _, _)
     ->  slpdnf:clause_instance(K, V, _, Body), lits_true(Body)
