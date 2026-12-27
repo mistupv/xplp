@@ -15,10 +15,11 @@ The repository contains:
   AND-trees and in natural language.
 - **A web interface** (`web/`): a single web page that runs the Prolog
   implementation in the browser (SWI-Prolog compiled to WebAssembly).
-- **A Lean 4 formalization** (`lean4/`) of the algebra of choice expressions
-  (Section 3.2 of the paper): the possible-world semantics of choice expressions,
-  the Boolean algebra of choice expressions, and the correctness of the
-  simplification function. The development contains no `sorry` and no `axiom`.
+- **A Lean 4 formalization** (`lean4/`) of the results of the paper: the
+  possible-world semantics and the Boolean algebra of choice expressions, the
+  correctness of the simplification function, the soundness and completeness of
+  SLPDNF-resolution (for ground programs), and the results on probabilities and on
+  the labels of the explanations. The development contains no `sorry` and no `axiom`.
 
 ## Repository layout
 
@@ -59,7 +60,10 @@ later (it was tested with SWI-Prolog 9.0.4 and 10.0.2).
 | `tests/run_tests.pl` | The tests (see [Tests](#tests)). |
 | `tests/random_lpad.pl` | Random programs and random choice expressions for the tests. |
 | `tests/alts.pl` | Clauses with 2, 3 and 4 alternatives, used to test `simp`. |
-| `tests/timing.pl` | Running times for some queries (the table in Section 5 of the paper): `swipl tests/timing.pl`. |
+| `tests/checks.pl` | The checks used by `run_tests.pl` and `random_tests.pl`. |
+| `tests/random_tests.pl` | The tests with random programs of Section 5 of the paper. |
+| `tests/timing.pl` | Running times for some queries (Table 1 in Section 5 of the paper): `swipl tests/timing.pl`. |
+| `tests/sizes.pl` | The size of the explanations of negative literals (Table 2 in Section 5 of the paper): `swipl tests/sizes.pl`. |
 
 ### How to run
 
@@ -166,7 +170,8 @@ of the paper), using annotations in the comments of the program:
   the explanation ends with "or just by chance" (or, if all of them are
   omitted, the literal is followed by "(no reason other than chance)");
   with `nl_chance(keep)`, they are read as "rule c did not conclude that
-  ...". With `but` and `keep`, ¬_c a is only omitted when c is, in effect,
+  ...". With `but` and `keep`, ¬_c a is only omitted when it is the only
+  item of its alternative and c is, in effect,
   a probabilistic fact: its body is empty, or it does not depend on
   probabilistic choices and only contains hidden predicates or built-ins
   (e.g., `0.2::earthquake.` or `0.3::stress(X) :- person(X).` with
@@ -176,6 +181,21 @@ of the paper), using annotations in the comments of the program:
   `examples/covid_ann.pl` is "p2 does not have covid-19 because the PCR
   test of p2 was positive but rule c1 did not trigger". The AND-trees of
   `explain/1` are not affected.
+* An atomic choice (c,θ,i) only says that the ground clause cθ selects its
+  head h_iθ, but h_iθ may also be true because of another clause. Hence, a
+  choice (c,θ,i) of a label is only read as "h_iθ" if this preserves the
+  worlds of the proof; otherwise, the clause is mentioned: "rule c concluded
+  that ..." (or "rule c selected ..." if its body may be false). Similarly,
+  ¬(c,θ,i) is read as the negation of h_iθ or, otherwise, as "rule c did not
+  conclude that ...". For instance, for `a:0.5 ; b:0.5. b:0.6.`, "a is false
+  because rule c1 concluded that b" (both a and b can be true), but for
+  `d:0.7. d:0.2. a :- d.`, "a is false because d is false". If one of these
+  literals already implies the label, the other ones are omitted. This is
+  checked with the choice expressions of the proofs of h_iθ (see
+  `nl_groups/5` in `src/slpdnf.pl`).
+* If a proof uses a clause c and there is another clause with the same ground
+  head and body, both proofs look the same, so the clause is also shown:
+  "a (rule c1)".
 * The `none`
   alternative has no annotation: it is read as the negations of the other
   heads of the clause.
@@ -243,9 +263,16 @@ protected(X) :- ffp2(X).         % normal clause
   C' = simp(C ∧ (c,θ,i)). Steps with C' = ⊥ are pruned (`tree/1` shows them).
   A ground negative literal ¬a builds the subsidiary tree for ⟨a,⊤⟩, with
   successful leaves C1,...,Cn, and gives C_a = simp(¬(C1 ∨ ... ∨ Cn)) and
-  C' = simp(C ∧ C_a). When n = 0, C_a = ⊤. A nonground negative literal
-  flounders, and a warning is printed. Subsidiary trees are computed once
+  C' = simp(C ∧ C_a). When n = 0, C_a = ⊤. Subsidiary trees are computed once
   per atom and query.
+* **Selection rule.** The leftmost literal that is positive or ground is
+  selected, i.e., nonground negative literals are delayed. If only nonground
+  negative literals remain, the derivation flounders.
+* **Incomplete computations.** If a derivation flounders or reaches the
+  maximum depth, some proofs may be missing. Then, a warning is printed and
+  the probability of the query is not given (`prob/2` raises an error). If
+  this happens in the subsidiary tree of a negative literal ¬a, an error is
+  raised, since C_a would not be correct.
 * **Lazy grounding.** An atomic choice must refer to a *ground* clause
   cθ ∈ G(P). The paper assumes that the program is grounded in a
   preprocessing stage (Section 3). As suggested in the paper, the
@@ -257,8 +284,7 @@ protected(X) :- ffp2(X).         % normal clause
   where the atomic choice is added. In Figure 3 it appears in the first
   step because the paper resolves with ground instances directly.
   For range-restricted programs, every pending choice eventually becomes
-  ground in successful derivations. Otherwise, a derivation may flounder,
-  and a warning is printed.
+  ground in successful derivations. Otherwise, a derivation may flounder.
 * **Explanations.** `expl(Q, K)` computes
   expl_P(Q) = mins(⋃ γ(C)) over the successful leaves. Here γ follows
   Definition 3.8, with duals = mins(hits(ol(K))) (Definitions 3.3 and 3.4).
@@ -277,7 +303,11 @@ protected(X) :- ffp2(X).         % normal clause
   the label of ¬vulnerable(p1) is ¬_c5 vulnerable(p1) ∨ young(p1). If c
   has variables that do not occur in h_i, several instances of c may have
   the head a, so the instance is also shown, e.g.,
-  ¬_c2{X/p1,Y/p2} covid(p1). The
+  ¬_c2{X/p1,Y/p2} covid(p1). The same notation is used for any other atom h
+  that occurs in the head of several ground clauses: ¬_c h for ¬(c,θ,i), and
+  h_c ("clause c selects h") for (c,θ,i). If two proofs only differ in the
+  clause used for a positive atom (same ground head and body), the clause is
+  shown next to the atom. The
   `none` alternative is written as the conjunction of the negated heads of
   the clause, and its negation as their disjunction.
 
@@ -331,8 +361,9 @@ $ swipl tests/run_tests.pl
 * `api`: the JSON interface (loading, explanations, syntax errors with their
   position, warnings, limits).
 * `nl`: the natural language explanations (Figure 4 (c), hidden
-  predicates, ¬_c a, the `none` alternative, fallbacks and wrong
-  annotations).
+  predicates, ¬_c a, atoms with several clauses, the `none` alternative,
+  fallbacks and wrong annotations).
+* `selection`: nonground negative literals, floundering and the depth limit.
 * `paper`: the probabilities and choice expressions of Examples 3.1, 3.6,
   3.16 and 3.17, the labels of Figure 3, expl_P(Q), equation (c2) of
   Section 4, the labels q(C_a) of the AND-trees in Section 4 (including
@@ -345,14 +376,28 @@ $ swipl tests/run_tests.pl
   `merge`). For each query, the test checks P(Q) and Theorem 3.18 world by
   world. Moreover, the labels and the alternatives of the natural language
   explanations are checked to preserve the choice expression of each proof,
-  for the examples and for 40 random programs.
+  and their sentences to be true exactly in the worlds of the proof (this is
+  checked world by world, if there are at most 2000), for the examples and
+  for 40 random programs.
+
+The tests with more random programs of Section 5 of the paper (1000 programs
+for the comparison with the possible worlds, and 200 for the explanations)
+are run with
+
+```
+$ swipl tests/random_tests.pl          # or: swipl tests/random_tests.pl N M
+```
+
+It takes about 15 minutes. In all these tests, only the queries with at most
+20000 worlds (considering only the ground clauses that are relevant for the
+query) are checked.
 
 ### Limitations
 
 * The program should be sound (e.g., stratified) and SLPDNF-trees must be
   finite. A negative loop (an atom that depends negatively on itself) is
-  reported as an error. Derivations longer than `max_depth` are cut, with
-  a warning.
+  reported as an error. Derivations longer than `max_depth` are cut (see
+  "Incomplete computations" above).
 * γ, `expl` and the probability computation are exponential in the worst
   case. They are fine for small examples.
 * `brute.pl` only works for function-free programs with a small number of
@@ -429,7 +474,7 @@ After changing `web/app.js` or `web/style.css`, increase the number `?v=N` in
 ## Lean 4 formalization (`lean4/`)
 
 The formalization covers the results of Section 3.2 of the paper, as well as
-Theorems 3.18 and 4.3 and Corollary 4.4. Atomic choices
+Theorems 3.18 and 4.3, Corollary 4.4 and Proposition 4.7. Atomic choices
 are abstracted as the elements of a finite type `AC`, with a function
 `key : AC → Key` that gives the ground clause cθ of an atomic choice (cθ,i). A
 composite choice is a `Finset AC`, and a world is a composite choice with exactly
@@ -448,9 +493,11 @@ relates its definitions and theorems to the paper.
 | Specification of the simplification function (Definition 3.13) | `Simplification.lean` | `IsSimplifier` |
 | Concrete simplification function (Definition 3.14) | `Simplification.lean` | `alts`, `nfConj`, `negTerm`, `nfNeg`, `red`, `nf`, `simplify` |
 | Proposition 3.15 | `Simplification.lean` | `simplify_sound` (S1), `simplify_detects_bot` (S2), `simplify_isSimplifier` |
-| Soundness and completeness of SLPDNF-resolution (Theorem 3.18), for ground programs with the leftmost selection rule and relative to SLDNF-resolution in each world | `Soundness.lean` | `GProg`, `clausesW`, `Succ`, `FFail`, `Eval`, `slpdnf_sound_complete`, `slpdnf_decided` |
+| Soundness and completeness of SLPDNF-resolution (Theorem 3.18), for ground programs with the leftmost selection rule and a supported model of each world | `Soundness.lean` | `GProg`, `clausesW`, `Holds`, `IsSupported`, `Eval`, `PreservesWorlds`, `eval_worlds` (the invariant), `slpdnf_sound_complete` |
+| Relation with SLDNF-resolution in each world (remark after Theorem 3.18) | `Soundness.lean` | `Succ`, `FFail`, `slpdnf_sldnf`, `slpdnf_decided`, `succ_iff_holds` |
 | Correctness of the transformation trp/trc (Theorem 4.3) | `Transformation.lean` | `Corr`, `trpProg`, `mem_model`, `trc`, `holds_trc`, `probExpr`, `probQuery`, `trc_correct` |
-| Probability of a query (Corollary 4.4), for ground programs | `Transformation.lean` | `probSucc`, `prob_query` |
+| Probability of a query (Corollary 4.4), for ground programs | `Transformation.lean` | `queryProb`, `prob_query` |
+| Simplification of the labels of negative literals (Proposition 4.7), for ground programs | `Labels.lean` | `Deriv`, `deriv_worlds`, `LabelStep`, `labelStep_worlds`, `labels_worlds` |
 | Not in the paper: soundness of rewriting with simplification and DNF rules, at any position and modulo AC | `ChoiceAlgebra.lean` | `simp_sound`, `dnf_sound` |
 
 In `Simplification.lean`, a choice term is represented by the set of atomic choices

@@ -51,6 +51,8 @@
             ce_string/2,              % +E, -String
             ac_string/2,              % +AC, -String
             cc_string/2,              % +Composite, -String
+            only_clause/3,            % +K, +I, +H
+            extra_theta/4,            % +K, +V, +I, -String
             set_choice_option/2,      % +Option, +Value
             choice_option/2,          % ?Option, ?Value
             covers/2,                 % +Term, +NF
@@ -378,12 +380,17 @@ condition(Key, I, Term, T1) :-
 %   theta (Section 4). The "none" alternative is replaced by the conjunction
 %   of the negated heads of the clause, and its negation by their
 %   disjunction. Atoms are wrapped as atom(H).
+%
+%   This is only possible if the ground clause c theta is the only one with
+%   the head H = h_i theta: otherwise, H may be true because of another
+%   clause. If there are other ones, (c,theta,i) is written as sel(c, H)
+%   ("clause c selects H", printed as H_c) and ¬(c,theta,i) as negc(c, H)
+%   ("clause c does not select H", printed as ¬_c H).
 %   In q/3, A is the atom whose negation is being explained (the label of
-%   the edge from \+ A): a negated atomic choice ¬(c,theta,i) with
-%   h_i theta = A is written as negc(c, A) ("clause c does not select A"),
-%   printed as ¬_c A. If c has variables that do not occur in its head h_i,
-%   several instances of c may have the head A; then, it is written as
-%   negc(c, theta, A), printed as ¬_c{X/t,...} A.
+%   the edge from \+ A): the atomic choices for A are always written in
+%   this way. If c has variables that do not occur in its head h_i, several
+%   instances of c may have the head H; then, we use sel(c, theta, H) and
+%   negc(c, theta, H), printed as H_c{X/t,...} and ¬_c{X/t,...} H.
 
 q(E, Q) :-
     q(E, '$none', Q).
@@ -393,7 +400,7 @@ q(bot, _, bot) :- !.
 q(ac(K,V,I), A, Q) :- !,
     clause_heads(K, V, Heads),
     (   nth1(I, Heads, H)
-    ->  Q = atom(H)
+    ->  pos_head(K, V, I, A, H, Q)
     ;   findall(N, ( nth1(J, Heads, H), neg_head(K, V, J, A, H, N) ), Ns),
         and_list(Ns, Q)
     ).
@@ -401,8 +408,8 @@ q(neg(ac(K,V,I)), A, Q) :- !,
     clause_heads(K, V, Heads),
     (   nth1(I, Heads, H)
     ->  neg_head(K, V, I, A, H, Q)
-    ;   maplist([H1, atom(H1)]>>true, Heads, As),
-        or_list(As, Q)
+    ;   findall(P, ( nth1(J, Heads, H), pos_head(K, V, J, A, H, P) ), Ps),
+        or_list(Ps, Q)
     ).
 q(neg(E), A, neg(Q)) :- !, q(E, A, Q).
 q(and(E1,E2), A, and(Q1,Q2)) :- !, q(E1, A, Q1), q(E2, A, Q2).
@@ -412,15 +419,37 @@ clause_heads(K, V, Heads) :-
     pc(K, Vars, Heads, _, _),
     Vars = V.
 
+pos_head(K, V, I, A, H, Q) :-
+    (   H \== A,
+        only_clause(K, I, H)
+    ->  Q = atom(H)
+    ;   head_determines_instance(K, I)
+    ->  Q = sel(K, atom(H))
+    ;   Q = sel(K, V, atom(H))
+    ).
+
 neg_head(K, V, I, A, H, Q) :-
-    (   H \== A
+    (   H \== A,
+        only_clause(K, I, H)
     ->  Q = neg(atom(H))
     ;   head_determines_instance(K, I)
     ->  Q = negc(K, atom(H))
     ;   Q = negc(K, V, atom(H))
     ).
 
+%!  only_clause(+K, +I, +H)
+%
+%   The instance of clause c_K whose I-th head is the ground atom H is the
+%   only ground clause (and the only alternative) with this head.
+
+only_clause(K, I, H) :-
+    head_determines_instance(K, I),
+    findall(x, rule(H, _, _), [x]).
+
+%!  head_determines_instance(+K, +I)
+%
 %   All the variables of clause c_K occur in its I-th head.
+
 head_determines_instance(K, I) :-
     pc(K, Vars, Heads, _, _),
     nth1(I, Heads, H),
@@ -477,6 +506,13 @@ pp_(negc(K, V, E)) :- !,
     write_theta(Names, V),
     write('} '),
     pp(E, 3).
+pp_(sel(K, E)) :- !, pp(E, 3), format("_c~w", [K]).
+pp_(sel(K, V, E)) :- !,
+    pc(K, _, _, _, Names),
+    pp(E, 3),
+    format("_c~w{", [K]),
+    write_theta(Names, V),
+    write('}').
 pp_(and(A,B)) :- !, pp(A, 2), symbol(and, S), write(S), pp(B, 2).
 pp_(or(A,B)) :- pp(A, 1), symbol(or, S), write(S), pp(B, 1).
 
@@ -489,6 +525,23 @@ write_ac(ac(K,V,I)) :-
 write_theta([], []) :- !.
 write_theta([N], [V]) :- !, format("~w/~p", [N, V]).
 write_theta([N|Ns], [V|Vs]) :- format("~w/~p,", [N, V]), write_theta(Ns, Vs).
+
+%!  extra_theta(+K, +V, +I, -S)
+%
+%   S describes the values of the variables of clause c_K that do not occur
+%   in its I-th head, e.g., "Y = p2" (an empty string if there are none).
+
+extra_theta(K, V, I, S) :-
+    pc(K, Vars, Heads, _, Names),
+    nth1(I, Heads, H),
+    term_variables(H, HVs),
+    findall(B, ( nth1(J, Vars, X), var(X),
+                 \+ ( member(Y, HVs), X == Y ),
+                 nth1(J, V, T), nth1(J, Names, N),
+                 format(string(B), "~w = ~p", [N, T]) ),
+            Bs),
+    atomic_list_concat(Bs, ', ', S0),
+    atom_string(S0, S).
 
 ac_string(AC, S) :-
     with_output_to(string(S),

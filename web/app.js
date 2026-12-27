@@ -284,10 +284,21 @@ function renderResults(res, container) {
       res.total === 0 ? " \u2014 the query has no proofs."
         : ` \u2014 ${res.total} explanation${res.total > 1 ? "s" : ""}, from highest to lowest probability.`));
   } else {
-    line.textContent = res.total === 0 ? "The query has no proofs."
+    line.textContent = res.total === 0
+      ? (res.complete ? "The query has no proofs." : "No proofs were found.")
       : `${res.total} explanation${res.total > 1 ? "s" : ""}, from highest to lowest probability.`;
   }
   container.append(line);
+  if (!res.complete) {
+    message(container, "warning",
+      "The computation is not complete, so the probability of the query is not given.");
+  }
+  if (res.total > 1) {
+    container.append(el("div", "note muted",
+      "The probability of an explanation is that of the worlds where its proof holds. " +
+      "Several proofs may hold in the same world, so these probabilities may add up to more than " +
+      (res.probability !== null ? "the probability of the query." : "one.")));
+  }
   if (res.explanations.length < res.total) {
     message(container, "info", `Only the first ${res.explanations.length} explanations are shown.`);
   }

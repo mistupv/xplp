@@ -4,10 +4,11 @@ import XPLP.Simplification
 /-!
 # Soundness and completeness of SLPDNF-resolution (Theorem 3.18)
 
-We formalize SLPDNF-resolution for **ground** LPADs and prove that, for every
-simplification function (Definition 3.13, `IsSimplifier`), a world belongs to the
-worlds of the computed explanations iff the query succeeds, in that world, by
-SLDNF-resolution:
+We formalize SLPDNF-resolution for **ground** LPADs and prove that a world belongs to
+the worlds of the computed explanations iff the query is true in the model of that
+world. We also prove that this is the case iff the query succeeds, in that world, by
+SLDNF-resolution. The function `simp` is only required to preserve the represented
+worlds, i.e., property (S1) of Definition 3.13 (`PreservesWorlds`):
 
 * Atomic choices `AC` and ground clauses `Key` are as in `ChoiceAlgebra` (`key α` is
   the ground clause of the atomic choice `α`). A ground program (`GProg`) consists
@@ -27,11 +28,18 @@ SLDNF-resolution:
   `simp (C ∧ simp (¬(C₁ ∨ … ∨ Cₙ)))` if it is not `⊥`. Since `Eval` is an inductive
   predicate, a derivation of `Eval simp Q ⊤ E` is a *finite* SLPDNF-tree.
 
-`slpdnf_sound_complete` is Theorem 3.18 relative to SLDNF-resolution in each world;
-`slpdnf_decided` shows that, then, the SLDNF-tree of the query is finite in every
-world (`Q` either succeeds or finitely fails). The step from SLDNF-resolution in
-each world to truth in its model is the classical soundness and completeness of
-SLDNF-resolution, which is not formalized here.
+* A model of the normal program of a world is given by the set `M` of its true atoms
+  (all the other ones are false). We only require that `M` is a *supported* model
+  (`IsSupported`): an atom is true iff the body of some of its clauses is true. In
+  particular, this is the case of a two-valued well-founded model.
+
+`eval_worlds` is the invariant proved by induction on SLPDNF-trees: the successful
+leaves below a node `⟨Q, C⟩` represent the worlds of `C` where `Q` is true.
+`slpdnf_sound_complete` is Theorem 3.18. `slpdnf_sldnf` and `slpdnf_decided` relate
+SLPDNF-resolution with SLDNF-resolution: if the SLPDNF-tree of a query is finite, then,
+in every world, the query either succeeds (iff the world is represented by some
+successful leaf) or finitely fails by SLDNF-resolution. Hence, SLDNF-resolution is
+sound and complete for this query (`succ_iff_holds`).
 -/
 
 namespace ChoiceAlgebra
@@ -74,6 +82,28 @@ theorem mem_clausesW (key : AC → Key) (P : GProg Atom AC Key) (w : World key) 
   · rintro (⟨cl, hcl, h1, h2⟩ | ⟨α, h1, h2, h3⟩)
     · exact Or.inl ⟨cl, ⟨hcl, h1⟩, h2⟩
     · exact Or.inr ⟨α, ⟨P.mem_alts α, h1, h2⟩, h3⟩
+
+/-! ## Truth in the model of a world -/
+
+/-- Truth of a (ground) query in the two-valued interpretation whose true atoms are `M`. -/
+def Holds (M : Set Atom) : List (Lit Atom) → Prop
+  | [] => True
+  | .pos a :: Q => a ∈ M ∧ Holds M Q
+  | .neg a :: Q => a ∉ M ∧ Holds M Q
+
+omit [DecidableEq Atom] in
+theorem holds_append {M : Set Atom} {B Q : List (Lit Atom)} :
+    Holds M (B ++ Q) ↔ Holds M B ∧ Holds M Q := by
+  induction B with
+  | nil => simp [Holds]
+  | cons l _ ih => cases l <;> simp only [List.cons_append, Holds, ih, and_assoc]
+
+/-- `M` is a supported model of the normal program of world `w`: an atom is true iff the
+body of some of its clauses is true. The two-valued well-founded model of a program (its
+unique stable model) is a supported model. -/
+def IsSupported (key : AC → Key) (P : GProg Atom AC Key) (w : World key) (M : Set Atom) :
+    Prop :=
+  ∀ a, a ∈ M ↔ ∃ b ∈ clausesW key P w a, Holds M b
 
 /-! ## SLDNF-resolution in the normal program of a world -/
 
@@ -202,15 +232,30 @@ section Correctness
 
 variable {key : AC → Key} {P : GProg Atom AC Key} {simp : ChoiceExpr AC → ChoiceExpr AC}
 
-theorem mem_simp (hs : IsSimplifier key simp) (c : ChoiceExpr AC) (w : World key) :
+/-- Property (S1) of a simplification function: it preserves the represented worlds.
+(S2) is not needed for the correctness of a finite SLPDNF-tree; it guarantees that every
+branch that represents no world is pruned, which may be necessary to get a finite tree. -/
+def PreservesWorlds (key : AC → Key) (simp : ChoiceExpr AC → ChoiceExpr AC) : Prop :=
+  ∀ c, ExprEquiv key (simp c) c
+
+theorem _root_.ChoiceAlgebra.IsSimplifier.preservesWorlds (hs : IsSimplifier key simp) :
+    PreservesWorlds key simp := hs.sound
+
+theorem mem_simp (hs : PreservesWorlds key simp) (c : ChoiceExpr AC) (w : World key) :
     w ∈ exprWorlds key (simp c) ↔ w ∈ exprWorlds key c := by
-  have h := hs.sound c
+  have h := hs c
   unfold ExprEquiv at h
   rw [h]
 
+/-- A branch is only pruned if its choice expression represents no world. -/
+theorem worlds_of_simp_eq_bot (hs : PreservesWorlds key simp) {c : ChoiceExpr AC}
+    (h : simp c = .bot) : exprWorlds key c = ∅ := by
+  ext w
+  rw [← mem_simp hs, h, exprWorlds_bot]
+
 /-- A child of a node whose choice expression contains `w` corresponds to a clause of
 the normal program of `w`. -/
-theorem clause_of_resolvent (hs : IsSimplifier key simp) {a : Atom} {Q : List (Lit Atom)}
+theorem clause_of_resolvent (hs : PreservesWorlds key simp) {a : Atom} {Q : List (Lit Atom)}
     {C : ChoiceExpr AC} {r : List (Lit Atom) × ChoiceExpr AC}
     (hr : r ∈ resolvents key P simp a Q C) {w : World key} (hw : w ∈ exprWorlds key r.2) :
     w ∈ exprWorlds key C ∧ ∃ b ∈ clausesW key P w a, r.1 = b ++ Q := by
@@ -224,7 +269,7 @@ theorem clause_of_resolvent (hs : IsSimplifier key simp) {a : Atom} {Q : List (L
 
 /-- Conversely, each clause of the normal program of `w` for `a` gives a child of a node
 whose choice expression contains `w`, and the child also contains `w`. -/
-theorem resolvent_of_clause (hs : IsSimplifier key simp) {a : Atom} {Q : List (Lit Atom)}
+theorem resolvent_of_clause (hs : PreservesWorlds key simp) {a : Atom} {Q : List (Lit Atom)}
     {C : ChoiceExpr AC} {w : World key} (hw : w ∈ exprWorlds key C)
     {b : List (Lit Atom)} (hb : b ∈ clausesW key P w a) :
     ∃ r ∈ resolvents key P simp a Q C, r.1 = b ++ Q ∧ w ∈ exprWorlds key r.2 := by
@@ -237,7 +282,7 @@ theorem resolvent_of_clause (hs : IsSimplifier key simp) {a : Atom} {Q : List (L
       exact ⟨hw, hα⟩
     have hne : simp (.conj C (.atom α)) ≠ .bot := by
       intro h
-      have := (hs.eq_bot_iff _).1 h
+      have := worlds_of_simp_eq_bot hs h
       rw [this] at hwc
       exact hwc
     refine ⟨(P.body (key α) ++ Q, simp (.conj C (.atom α))), ?_, rfl, (mem_simp hs _ w).2 hwc⟩
@@ -272,7 +317,7 @@ theorem eval_ok_nil (C : ChoiceExpr AC) : EvalOK key P [] C [C] := by
   simp only [List.mem_singleton, exists_eq_left]
   exact ⟨fun h => ⟨h, Succ.nil⟩, fun h => h.1⟩
 
-theorem eval_ok_pos (hs : IsSimplifier key simp) {a : Atom} {Q : List (Lit Atom)}
+theorem eval_ok_pos (hs : PreservesWorlds key simp) {a : Atom} {Q : List (Lit Atom)}
     {C : ChoiceExpr AC} {E : List (ChoiceExpr AC)}
     (ih : EvalResOK key P (resolvents key P simp a Q C) E) :
     EvalOK key P (.pos a :: Q) C E := by
@@ -298,7 +343,7 @@ theorem eval_ok_pos (hs : IsSimplifier key simp) {a : Atom} {Q : List (Lit Atom)
       · exact absurd ⟨b, hb, hrb ▸ hsr⟩ hex
       · exact hrb ▸ hfr
 
-theorem eval_ok_neg (hs : IsSimplifier key simp) {a : Atom} {Q : List (Lit Atom)}
+theorem eval_ok_neg (hs : PreservesWorlds key simp) {a : Atom} {Q : List (Lit Atom)}
     {C : ChoiceExpr AC} {Ea E : List (ChoiceExpr AC)}
     (ihsub : EvalOK key P [.pos a] .top Ea)
     (_hne : simp (.conj C (simp (.neg (orList Ea)))) ≠ .bot)
@@ -328,7 +373,7 @@ theorem eval_ok_neg (hs : IsSimplifier key simp) {a : Atom} {Q : List (Lit Atom)
       · exact Or.inl (Succ.neg hfa hsq)
       · exact Or.inr (FFail.negF hfa hfq)
 
-theorem eval_ok_negF (hs : IsSimplifier key simp) {a : Atom} {Q : List (Lit Atom)}
+theorem eval_ok_negF (hs : PreservesWorlds key simp) {a : Atom} {Q : List (Lit Atom)}
     {C : ChoiceExpr AC} {Ea : List (ChoiceExpr AC)}
     (ihsub : EvalOK key P [.pos a] .top Ea)
     (heq : simp (.conj C (simp (.neg (orList Ea)))) = .bot) :
@@ -336,7 +381,7 @@ theorem eval_ok_negF (hs : IsSimplifier key simp) {a : Atom} {Q : List (Lit Atom
   intro w
   obtain ⟨hsub1, hsub2⟩ := ihsub w
   have hdec := hsub2 (by simp)
-  have hempty := (hs.eq_bot_iff _).1 heq
+  have hempty := worlds_of_simp_eq_bot hs heq
   -- no world of `C` finitely fails for `a`
   have hno : w ∈ exprWorlds key C → ¬ FFail key P w [.pos a] := by
     intro hwC hfa
@@ -384,7 +429,7 @@ theorem evalRes_ok_cons {Q : List (Lit Atom)} {C : ChoiceExpr AC}
     · exact h2d r hr hw
 
 /-- Correctness of every (finite) SLPDNF-tree, by mutual induction. -/
-theorem eval_ok (hs : IsSimplifier key simp) {Q : List (Lit Atom)} {C : ChoiceExpr AC}
+theorem eval_ok (hs : PreservesWorlds key simp) {Q : List (Lit Atom)} {C : ChoiceExpr AC}
     {E : List (ChoiceExpr AC)} (h : Eval key P simp Q C E) : EvalOK key P Q C E :=
   Eval.rec (motive_1 := fun Q C E _ => EvalOK key P Q C E)
     (motive_2 := fun rs E _ => EvalResOK key P rs E)
@@ -396,12 +441,87 @@ theorem eval_ok (hs : IsSimplifier key simp) {Q : List (Lit Atom)} {C : ChoiceEx
     (fun _ _ ih1 ih2 => evalRes_ok_cons ih1 ih2)
     h
 
-/-- **Theorem 3.18** (relative to SLDNF-resolution in each world). If the SLPDNF-tree
-for `Q` is finite and computes the choice expressions `E` in its successful leaves,
-then a world belongs to the worlds of some of them iff `Q` succeeds by
-SLDNF-resolution in the normal program of this world. This holds for every
-simplification function. -/
-theorem slpdnf_sound_complete (hs : IsSimplifier key simp) {Q : List (Lit Atom)}
+/-! ### Correctness with respect to the model of each world -/
+
+omit [Fintype AC] [DecidableEq Key] in
+/-- Resolving a true atom with the clauses of world `w`, in a supported model. -/
+theorem holds_pos_iff {w : World key} {M : Set Atom} (hM : IsSupported key P w M) {a : Atom}
+    {Q : List (Lit Atom)} :
+    Holds M (.pos a :: Q) ↔ ∃ b ∈ clausesW key P w a, Holds M (b ++ Q) := by
+  simp only [Holds, holds_append]
+  rw [hM a]
+  constructor
+  · rintro ⟨⟨b, hb, hB⟩, hQ⟩
+    exact ⟨b, hb, hB, hQ⟩
+  · rintro ⟨b, hb, hB, hQ⟩
+    exact ⟨⟨b, hb, hB⟩, hQ⟩
+
+/-- **The invariant of SLPDNF-trees.** Let `E` be the choice expressions of the successful
+leaves below a node `⟨Q, C⟩` of a finite SLPDNF-tree. Then, they represent exactly the
+worlds of `C` in whose model `Q` is true: `⋃_{D ∈ E} ⟦D⟧ = ⟦C⟧ ∩ {ω | ω ⊨ Q}`. -/
+theorem eval_worlds (hs : PreservesWorlds key simp) {w : World key} {M : Set Atom}
+    (hM : IsSupported key P w M) {Q : List (Lit Atom)} {C : ChoiceExpr AC}
+    {E : List (ChoiceExpr AC)} (h : Eval key P simp Q C E) :
+    (∃ D ∈ E, w ∈ exprWorlds key D) ↔ (w ∈ exprWorlds key C ∧ Holds M Q) := by
+  refine Eval.rec
+    (motive_1 := fun Q C E _ =>
+      (∃ D ∈ E, w ∈ exprWorlds key D) ↔ (w ∈ exprWorlds key C ∧ Holds M Q))
+    (motive_2 := fun rs E _ =>
+      (∃ D ∈ E, w ∈ exprWorlds key D) ↔ (∃ r ∈ rs, w ∈ exprWorlds key r.2 ∧ Holds M r.1))
+    ?_ ?_ ?_ ?_ ?_ ?_ h
+  · -- the empty query
+    intro C
+    simp [Holds]
+  · -- a positive literal
+    intro a Q C E _ ih
+    rw [ih, holds_pos_iff hM]
+    constructor
+    · rintro ⟨r, hr, hw, hr'⟩
+      obtain ⟨hwC, b, hb, hrb⟩ := clause_of_resolvent hs hr hw
+      exact ⟨hwC, b, hb, hrb ▸ hr'⟩
+    · rintro ⟨hwC, b, hb, hbQ⟩
+      obtain ⟨r, hr, hrb, hwr⟩ := resolvent_of_clause (Q := Q) hs hwC hb
+      exact ⟨r, hr, hwr, hrb ▸ hbQ⟩
+  · -- a negative literal
+    intro a Q C Ea E _ _ _ ihsub ihQ
+    rw [ihQ, mem_simp hs, exprWorlds_conj, Set.mem_inter_iff, mem_simp hs, exprWorlds_neg,
+      Set.mem_compl_iff, mem_exprWorlds_orList, ihsub]
+    simp [Holds, and_assoc]
+  · -- a negative literal, when the node is failed
+    intro a Q C Ea _ heq ihsub
+    have hempty := worlds_of_simp_eq_bot hs heq
+    have hno : w ∉ exprWorlds key (.conj C (simp (.neg (orList Ea)))) := by
+      rw [hempty]; exact fun h => h
+    rw [exprWorlds_conj, Set.mem_inter_iff, mem_simp hs, exprWorlds_neg, Set.mem_compl_iff,
+      mem_exprWorlds_orList, ihsub] at hno
+    simp only [List.not_mem_nil, false_and, exists_false, false_iff, Holds]
+    rintro ⟨hwC, ha, _⟩
+    exact hno ⟨hwC, fun h => ha h.2.1⟩
+  · -- no children
+    simp
+  · -- several children
+    intro Q C rs E Es _ _ ih1 ih2
+    simp only [List.mem_append, List.mem_cons, or_and_right, exists_or, exists_eq_left, ih1, ih2]
+
+/-- **Theorem 3.18.** Let `M` be the (two-valued, supported) model of the normal program of
+world `w`. If the SLPDNF-tree for `Q` is finite and computes the choice expressions `E` in
+its successful leaves, then `Q` is true in `M` iff the selection of `w` contains some
+composite choice of `expl(Q) = mins(⋃_{C ∈ E} γ(C))`. -/
+theorem slpdnf_sound_complete (hs : PreservesWorlds key simp) {w : World key} {M : Set Atom}
+    (hM : IsSupported key P w M) {Q : List (Lit Atom)} {E : List (ChoiceExpr AC)}
+    (h : Eval key P simp Q .top E) :
+    Holds M Q ↔ ∃ κ ∈ mins key (sem key (orList E)), κ ⊆ w.1 := by
+  rw [← mem_worldsOf, worldsOf_mins]
+  change Holds M Q ↔ w ∈ exprWorlds key (orList E)
+  rw [mem_exprWorlds_orList, eval_worlds hs hM h]
+  simp
+
+/-! ### Relation with SLDNF-resolution in each world -/
+
+/-- If the SLPDNF-tree for `Q` is finite and computes the choice expressions `E` in its
+successful leaves, then a world belongs to the worlds of some of them iff `Q` succeeds by
+SLDNF-resolution in the normal program of this world. -/
+theorem slpdnf_sldnf (hs : PreservesWorlds key simp) {Q : List (Lit Atom)}
     {E : List (ChoiceExpr AC)} (h : Eval key P simp Q .top E) (w : World key) :
     (∃ C ∈ E, w ∈ exprWorlds key C) ↔ Succ key P w Q := by
   rw [(eval_ok hs h w).1]
@@ -409,10 +529,18 @@ theorem slpdnf_sound_complete (hs : IsSimplifier key simp) {Q : List (Lit Atom)}
 
 /-- If the SLPDNF-tree for `Q` is finite, then the SLDNF-tree for `Q` is finite in every
 world: `Q` either succeeds or finitely fails. -/
-theorem slpdnf_decided (hs : IsSimplifier key simp) {Q : List (Lit Atom)}
+theorem slpdnf_decided (hs : PreservesWorlds key simp) {Q : List (Lit Atom)}
     {E : List (ChoiceExpr AC)} (h : Eval key P simp Q .top E) (w : World key) :
     Succ key P w Q ∨ FFail key P w Q :=
   (eval_ok hs h w).2 (by simp)
+
+/-- Hence, if the SLPDNF-tree for `Q` is finite, SLDNF-resolution is sound and complete
+for `Q` in every world. -/
+theorem succ_iff_holds (hs : PreservesWorlds key simp) {w : World key} {M : Set Atom}
+    (hM : IsSupported key P w M) {Q : List (Lit Atom)} {E : List (ChoiceExpr AC)}
+    (h : Eval key P simp Q .top E) : Succ key P w Q ↔ Holds M Q := by
+  rw [← slpdnf_sldnf hs h w, eval_worlds hs hM h]
+  simp
 
 end Correctness
 

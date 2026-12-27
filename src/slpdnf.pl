@@ -14,7 +14,9 @@
         (subsidiary) tree for <a, ⊤>, whose successful leaves compute
         C1,...,Cn; then C_a = simp(¬(C1 ∨ ... ∨ Cn)) and
         C' = simp(C ∧ C_a) ≠ ⊥ (if n = 0, then C_a = ⊤);
-      - a nonground negative literal flounders.
+      - a nonground negative literal is not selected: the selection rule
+        takes the leftmost literal that is either positive or ground; if
+        there is none, the node flounders.
 
     Atomic choices refer to ground clauses (c,theta,i). The paper assumes
     that the program is grounded in a preprocessing stage (Section 3);
@@ -22,9 +24,14 @@
     lazily: when the clause instance is not ground right after unifying the
     selected atom with h_i (e.g., because of variables that only occur in
     the body), the atomic choice is kept as a pending choice and added to C
-    as soon as it becomes ground. The selection rule is leftmost (pending
-    choices are never selected); since conjunction is commutative (up to
-    ~), this only changes the step in which an atomic choice is added.
+    as soon as it becomes ground (pending choices are never selected).
+    Since conjunction is commutative (up to ~), this only changes the step
+    in which an atomic choice is added.
+
+    A tree that flounders or reaches the maximum depth is incomplete, i.e.,
+    some proofs may be missing. Then, no probability is given for the query;
+    moreover, a negative literal whose subsidiary tree is incomplete raises
+    an error, since its choice expression would not be correct.
 
     Main predicates (see README.md):
 
@@ -57,6 +64,7 @@
             explain_nl/1,             % +Query
             explanations/3,           % +Query, -Expls, -PQ
             slpdnf_leaves/2,          % +Query, -Leaves
+            complete/0,
             set_slpdnf_option/2       % +Option, +Value
           ]).
 
@@ -68,7 +76,7 @@
 :- use_module(library(apply)).
 :- use_module(library(pairs)).
 
-:- dynamic option_value/2, sub_done/3, sub_running/1.
+:- dynamic option_value/2, sub_done/3, sub_running/1, atom_dnf_/2.
 
 option_value(max_depth, 10000).
 option_value(label_form, cases).
@@ -127,8 +135,10 @@ goal_id(g(Id, _), Id).
 
 %!  step(+Node, -Edge, -Child)
 %
-%   One SLPDNF step from Node (leftmost selection rule). Child is a node,
-%   pruned (the new choice expression is ⊥) or floundered(Lit).
+%   One SLPDNF step from Node. The selection rule takes the leftmost literal
+%   that is positive or ground (a nonground negative literal is delayed).
+%   Child is a node, pruned (the new choice expression is ⊥) or
+%   floundered(Lit).
 
 step(nd(Q, Gs, C, Tr), Edge, Child) :-
     select_goal(Gs, Pre, g(Id, Lit), Post),
@@ -136,7 +146,17 @@ step(nd(Q, Gs, C, Tr), Edge, Child) :-
 
 select_goal(Gs, Pre, G, Post) :-
     append(Pre, [G|Post], Gs),
-    G \= g(_, ch(_)), !.
+    G = g(_, Lit),
+    selectable(Lit), !.
+
+selectable(pos(_)).
+selectable(neg(A)) :- ground(A).
+
+%   No literal of Gs can be selected: the reason is a nonground negative
+%   literal, or a pending atomic choice that did not become ground.
+flounders(Gs, Why) :-
+    \+ select_goal(Gs, _, _, _),
+    (   member(g(_, neg(A)), Gs) -> Why = neg(A) ; Why = pending_choices ).
 
 % probabilistic or derived atom
 step(pos(A), Id, Q, Pre, Post, C, Tr, Edge, Child) :-
@@ -178,10 +198,6 @@ step(pos(A), Id, Q, Pre, Post, C, Tr, Edge, Child) :-
 step(pos(_), _, _, _, _, _, _, _, _) :- !,
     fail.
 % negative literals
-step(neg(A), _, _, _, _, _, _, Edge, Child) :-
-    \+ ground(A), !,
-    Edge = flounder,
-    Child = floundered(neg(A)).
 step(neg(A), Id, Q, Pre, Post, C, Tr, Edge, Child) :-
     builtin_atom(A), !,
     \+ call(A),
@@ -216,6 +232,7 @@ ground_choice(g(_, ch(AC))) :- ground(AC).
 %
 %   The choice expressions of the successful leaves of the (subsidiary)
 %   tree for <A, ⊤>. Trees are computed once per (ground) atom and query.
+%   An error is raised if the tree is incomplete.
 
 subsidiary(A, SubId, Cs) :-
     sub_done(A, SubId-_, Cs), !.
@@ -226,9 +243,18 @@ subsidiary(A, SubId, Cs) :-
     flag(slpdnf_sub_id, SubId, SubId + 1),
     asserta(sub_running(A)),
     root_node(A, Root),
+    flag(slpdnf_notes, N0, N0),
     findall(C, solve(Root, nd(_, _, C, _)), Cs),
+    flag(slpdnf_notes, N1, N1),
     retract(sub_running(A)),
-    assertz(sub_done(A, SubId-Root, Cs)).
+    (   N1 =:= N0
+    ->  assertz(sub_done(A, SubId-Root, Cs))
+    ;   incomplete_error(neg(A))
+    ).
+
+incomplete_error(L) :-
+    findall(N, note_(N), Ns),
+    throw(error(slpdnf(incomplete(L, Ns)), _)).
 
 %!  solve(+Node, -Leaf)
 %
@@ -243,8 +269,8 @@ solve(Node, D, Max, Leaf) :-
     Node = nd(_, Gs, _, _),
     (   Gs == []
     ->  Leaf = Node
-    ;   \+ select_goal(Gs, _, _, _)
-    ->  note(floundered(pending_choices)), fail
+    ;   flounders(Gs, Why)
+    ->  note(floundered(Why)), fail
     ;   D >= Max
     ->  note(depth_exceeded(Max)), fail
     ;   D1 is D + 1,
@@ -257,6 +283,7 @@ solve(Node, D, Max, Leaf) :-
     ).
 
 note(N) :-
+    flag(slpdnf_notes, K, K + 1),
     (   note_(N) -> true ; assertz(note_(N)) ).
 
 :- dynamic note_/1.
@@ -265,19 +292,49 @@ start :-
     retractall(sub_done(_,_,_)),
     retractall(sub_running(_)),
     retractall(note_(_)),
+    retractall(atom_dnf_(_,_)),
+    flag(slpdnf_notes, _, 0),
     flag(slpdnf_sub_id, _, 1),
     flag(slpdnf_goal_id, _, 1).
 
 report :-
     forall(note_(N), print_message(warning, slpdnf(N))).
 
+%!  complete
+%
+%   The main tree of the last query is complete: no derivation floundered or
+%   reached the maximum depth.
+
+complete :-
+    \+ note_(_).
+
 :- multifile prolog:message//1.
 prolog:message(slpdnf(floundered(L))) -->
-    [ 'SLPDNF: floundering (~p); results may be incomplete'-[L] ].
+    [ 'SLPDNF: ' ], reason(floundered(L)),
+    [ '; some proofs may be missing' ].
 prolog:message(slpdnf(depth_exceeded(M))) -->
-    [ 'SLPDNF: maximum depth (~w) exceeded; results may be incomplete'-[M] ].
+    [ 'SLPDNF: ' ], reason(depth_exceeded(M)),
+    [ '; some proofs may be missing' ].
+prolog:message(error(slpdnf(incomplete(neg(A), Ns)), _)) -->
+    [ 'SLPDNF: \\+ ~p cannot be evaluated, since the tree for ~p is not complete: '-[A, A] ],
+    reasons(Ns).
+prolog:message(error(slpdnf(incomplete(query, Ns)), _)) -->
+    [ 'SLPDNF: the probability of the query cannot be computed, since its tree is not complete: ' ],
+    reasons(Ns).
 prolog:message(error(slpdnf(negative_loop(A)), _)) -->
     [ 'SLPDNF: ~p depends negatively on itself (the program is not sound)'-[A] ].
+
+reasons([]) --> [ 'unknown reason' ].
+reasons([N]) --> !, reason(N).
+reasons([N|Ns]) --> reason(N), [ ', ' ], reasons(Ns).
+
+reason(floundered(pending_choices)) --> !,
+    [ 'floundering (some clause instance does not become ground)' ].
+reason(floundered(L)) -->
+    { L = neg(A) -> format(string(S), "\\+ ~p", [A]) ; L = pos(A), format(string(S), "~p", [A]) },
+    [ 'floundering (~w is not ground)'-[S] ].
+reason(depth_exceeded(M)) -->
+    [ 'maximum depth (~w) exceeded'-[M] ].
 
 %!  slpdnf_leaves(+Query, -Leaves)
 %
@@ -315,7 +372,7 @@ proofs(Query) :-
              ce_string(C, S),
              \+ \+ ( numbervars(Q, 0, _),
                      format("~n[~w] ~p~n    C = ~w~n    P(C) = ~15g~n", [I, Q, S, P]) ) )),
-    (   ground(Query)
+    (   ground(Query), complete
     ->  maplist([leaf(_, C, _, _), C]>>true, Leaves, Cs),
         or_list(Cs, D),
         ce_prob(D, PQ),
@@ -326,11 +383,13 @@ proofs(Query) :-
 %!  prob(+Query, -P)
 %
 %   Success probability of a ground query: P(C1 ∨ ... ∨ Cn), where the Ci
-%   are the choice expressions of its proofs.
+%   are the choice expressions of its proofs. An error is raised if the
+%   SLPDNF-tree is incomplete.
 
 prob(Query, P) :-
     must_be(ground, Query),
     slpdnf_leaves(Query, Leaves),
+    ( complete -> true ; incomplete_error(query) ),
     maplist([leaf(_, C, _, _), C]>>true, Leaves, Cs),
     or_list(Cs, D),
     ce_prob(D, P).
@@ -378,7 +437,7 @@ build(Node, D, t(Node, Status, Kids)) :-
     Node = nd(_, Gs, _, _),
     (   Gs == []
     ->  Status = success, Kids = []
-    ;   \+ select_goal(Gs, _, _, _)
+    ;   flounders(Gs, _)
     ->  Status = floundered, Kids = []
     ;   D >= Max
     ->  Status = depth_exceeded, Kids = []
@@ -511,15 +570,17 @@ print_literal(neg(A)) :-
              hold; an empty group, always the last one, reads "or just by
              chance"; a sentence but(S) reads "but S"); hidden predicates
              are omitted;
-      PQ     the probability of Query if it is ground, none otherwise.
+      PQ     the probability of Query if it is ground and its SLPDNF-tree
+             is complete (see complete/0), none otherwise.
 */
 
 %!  explanations(+Query, -Expls, -PQ)
 
 explanations(Query, Expls, PQ) :-
     sorted_leaves(Query, Leaves),
+    ( complete -> Complete = true ; Complete = false ),
     maplist(explanation, Leaves, Expls),
-    (   ground(Query)
+    (   ground(Query), Complete == true
     ->  maplist([leaf(_, C, _, _), C]>>true, Leaves, Cs),
         or_list(Cs, D),
         ce_prob(D, PQ)
@@ -540,7 +601,11 @@ explanation(leaf(Q0, C, Tr0, Ids), expl(Answer, P, CS, AndTree, NLTree)) :-
 
 and_node(Tr, Labels, Id, and(LS, Label, Kids)) :-
     memberchk(rs(Id, Lit, How, KidIds), Tr),
-    with_output_to(string(LS), print_literal(Lit)),
+    with_output_to(string(LS0), print_literal(Lit)),
+    (   twin_clause(Lit, How, K)
+    ->  format(string(LS), "~w (c~w)", [LS0, K])
+    ;   LS = LS0
+    ),
     (   How = neg(_, _)
     ->  Lit = neg(A),
         memberchk(Id-Ca, Labels),
@@ -552,17 +617,21 @@ and_node(Tr, Labels, Id, and(LS, Label, Kids)) :-
 
 nl_node(Tr, Labels-Cases, Id, nl(S, Reasons)) :-
     memberchk(rs(Id, Lit, How, Kids), Tr),
-    literal_sentence(Lit, S0),
+    literal_sentence(Lit, S1),
+    (   twin_clause(Lit, How, K)
+    ->  format(string(S0), "~w (rule c~w)", [S1, K])
+    ;   S0 = S1
+    ),
     (   How = neg(_, _)
     ->  Lit = neg(A),
-        (   memberchk(Id-Cs, Cases)
-        ->  maplist(case_sentences(A), Cs, SGroups0),
+        (   memberchk(Id-Gs, Cases)
+        ->  maplist(case_sentences(A), Gs, SGroups0),
             exclude(==([]), SGroups0, SGroups1),
             dedup(SGroups1, SGroups),
             Chance = false
         ;   memberchk(Id-Ca, Labels),
             q(Ca, A, QE),
-            label_groups(QE, Groups0, Chance),
+            label_groups(QE, A, Groups0, Chance),
             exclude(==([]), Groups0, Groups),
             maplist(group_sentences, Groups, SGroups)
         ),
@@ -574,8 +643,8 @@ nl_node(Tr, Labels-Cases, Id, nl(S, Reasons)) :-
             (   SGroups == []
             ->  Reasons = []
             ;   Chance == true
-            ->  append(SGroups, [[]], SGroups1),
-                Reasons = or(SGroups1)
+            ->  append(SGroups, [[]], SGroups2),
+                Reasons = or(SGroups2)
             ;   Reasons = or(SGroups)
             )
         )
@@ -587,6 +656,20 @@ nl_node(Tr, Labels-Cases, Id, nl(S, Reasons)) :-
             Reasons = and(Nodes)
         )
     ).
+
+%!  twin_clause(+Lit, +How, -K)
+%
+%   Lit is an atom that has been resolved with the probabilistic clause c_K,
+%   and there is another clause (or alternative) with the same ground head
+%   and body. Then, the proofs with both clauses only differ in their atomic
+%   choices, so the clause is shown in the explanation.
+
+twin_clause(pos(A), prob(ac(K, V, I)), K) :-
+    pc(K, Vars0, _, Body0, _),
+    copy_term(Vars0-Body0, V-Body),
+    rule(A, Body1, Kind),
+    \+ ( Kind = p(K1, I1, _), K1 == K, I1 == I ),
+    Body1 = Body, !.
 
 visible(Ids, Tr, Vis) :-
     exclude([Id]>>( memberchk(rs(Id, Lit, _, _), Tr),
@@ -642,12 +725,12 @@ form_label(Form, Id-L, Id-E) :-
 
 %!  proof_cases(+Tr, +Labels, -Cases)
 %
-%   With option nl_chance(but), Cases is a list Id-Cs with the cases Cs of
-%   the label of each negative literal \+ a of the proof (see
-%   state_conditions/4). The labels are processed in order; the context of
-%   each one is the conjunction of the atomic choices of the positive steps
-%   and the (current) labels or cases of the other negative literals, so
-%   that the conjunction of all of them is not changed.
+%   With option nl_chance(but), Cases is a list Id-Gs with the alternatives
+%   Gs of the explanation of each negative literal \+ a of the proof (see
+%   state_conditions/4 and nl_groups/5). The labels are processed in order;
+%   the context of each one is the conjunction of the atomic choices of the
+%   positive steps and the (current) labels or alternatives of the other
+%   negative literals, so that the conjunction of all of them is not changed.
 
 proof_cases(Tr, Labels, Cases) :-
     (   nl_chance(but)
@@ -659,7 +742,7 @@ proof_cases(Tr, Labels, Cases) :-
     ;   Cases = []
     ).
 
-state_label(ACs, Id-A, Cur0-Cases0, Cur-[Id-Cs|Cases0]) :-
+state_label(ACs, Id-A, Cur0-Cases0, Cur-[Id-Gs|Cases0]) :-
     findall(E, ( member(Id1-E, Cur0), Id1 \== Id ), Es),
     append(ACs, Es, CtxEs),
     and_list(CtxEs, CtxE),
@@ -667,9 +750,10 @@ state_label(ACs, Id-A, Cur0-Cases0, Cur-[Id-Cs|Cases0]) :-
     memberchk(Id-L0, Cur0),
     nf(L0, L),
     state_conditions(A, Ctx, L, Cs),
-    cases_expr(Cs, CsE),
+    nl_groups(A, Ctx, L, Cs, Gs),
+    groups_expr(Gs, GsE),
     selectchk(Id-_, Cur0, Rest),
-    Cur = [Id-CsE|Rest].
+    Cur = [Id-GsE|Rest].
 
 /*  Stating the conditions of the rules that did not trigger
 
@@ -779,6 +863,10 @@ case_dnf(T, S, D) :-
 %   [[Ctx /\ case]] ⊆ [[Ctx /\ L]]
 sound_case(T, S, Ctx, L) :-
     case_dnf(T, S, D),
+    included(Ctx, D, L).
+
+%   [[Ctx /\ D]] ⊆ [[Ctx /\ L]], for the choice DNFs Ctx, D and L
+included(Ctx, D, L) :-
     forall(( member(C, Ctx), member(K, D) ),
            ( term_conj(C, K, CK),
              ( has_empty_literal(CK) -> true ; covers(CK, L) ) )).
@@ -822,34 +910,236 @@ drop_covered_case(Ctx, Case, Cs0, Cs) :-
     Case = case(T, S),
     case_dnf(T, S, D),
     findall(K, ( member(case(T1, S1), Rest), case_dnf(T1, S1, D1), member(K, D1) ), RestD),
-    (   forall(( member(C, Ctx), member(K, D) ),
-               ( term_conj(C, K, CK),
-                 ( has_empty_literal(CK) -> true ; covers(CK, RestD) ) ))
+    (   included(Ctx, D, RestD)
     ->  Cs = Rest
     ;   Cs = Cs0
     ).
 
-cases_expr(Cs, E) :-
-    findall(KE, ( member(case(T, S), Cs), case_dnf(T, S, D), render(D, KE) ), KEs),
+/*  Reading the choice literals
+
+    In a case (T, S), a choice literal of T, e.g., (c,theta,i), only says that
+    the ground clause c theta selects its i-th head H. This is not the same as
+    saying that H is true, which is what the explanation "\+ a because H"
+    suggests: H may be true because of another clause, in worlds where a is
+    also true. Hence, each choice literal has a list of possible readings,
+    each one with the choice DNF of the worlds where it holds:
+
+      (c,theta,i)    H                               (H is true)
+                     rule c concluded that H         (c selects H, and its body
+                                                     is true)
+                     rule c selected H
+      ¬(c,theta,i)   it is not the case that H       (H is false)
+                     rule c did not conclude that H  (c does not select H)
+
+    The last reading of each list is the exact one, and it is the only one
+    for the atomic choices on the atom a itself. nl_groups(+A, +Ctx, +L,
+    +Cases, -Groups) starts with the exact readings, and replaces each of them
+    by the first one of its list that preserves the worlds of the label, i.e.,
+    [[Ctx /\ L']] = [[Ctx /\ L]], where L' is the disjunction of the new
+    alternatives. Finally, if a literal H or ¬H of an alternative already
+    implies L (modulo Ctx), the other ones are removed, as well as the
+    alternatives covered by the other ones. Therefore, the final sentences
+    represent exactly the same worlds of the proof as its label.
+
+    Groups is a list of grp(Items, S, F), where Items is a list of
+    it(ChoiceLit, D, Reading), with the choice DNF D of the reading, S are the
+    clauses whose conditions are stated, and F is the choice DNF of the
+    conditions of S and the choice literals on these clauses.
+*/
+
+nl_groups(A, Ctx, L, Cases, Groups) :-
+    maplist(case_group, Cases, Gs0),
+    length(Gs0, N),
+    numlist(1, N, Is),
+    foldl(read_group(A, Ctx, L), Is, Gs0, Gs1), !,
+    maplist(sufficient_item(Ctx, L), Gs1, Gs2),
+    foldl(drop_covered_group(Ctx), Gs2, Gs2, Groups).
+nl_groups(_, _, _, [], []).
+
+%   If an item H or ¬H already implies the label (modulo Ctx), it is enough.
+sufficient_item(Ctx, L, grp(Items, S, F), G) :-
+    (   member(It, Items),
+        It = it(_, D, R),
+        ( R = atom(_) ; R = neg(atom(_)) ),
+        included(Ctx, D, L)
+    ->  G = grp([It], [], [[]])
+    ;   G = grp(Items, S, F)
+    ).
+
+%   Remove the alternatives covered by the other ones (modulo Ctx).
+drop_covered_group(Ctx, G, Gs0, Gs) :-
+    (   selectchk(G, Gs0, Rest),
+        Rest \== [],
+        group_dnf(G, D),
+        findall(X, ( member(G1, Rest), group_dnf(G1, D1), member(X, D1) ), U),
+        included(Ctx, D, U)
+    ->  Gs = Rest
+    ;   Gs = Gs0
+    ).
+
+case_group(case(T, S), grp(Items, S, F)) :-
+    partition([Key-_]>>memberchk(Key, S), T, T2, T1),
+    case_dnf(T2, S, F),
+    maplist(literal_items, T1, Itss),
+    append(Itss, Items).
+
+%   The items of a choice literal, with their exact readings. If it contains
+%   the "none" alternative or, in a clause without this alternative, all the
+%   alternatives (more than one) but one, it is written as the conjunction of
+%   the negations of the heads that it does not contain; otherwise, as the
+%   disjunction of its heads.
+literal_items(Key-Set, Items) :-
+    Key = K-V,
+    pc_nalts(K, N),
+    numlist(1, N, All),
+    ord_subtract(All, Set, Out),
+    clause_instance(K, V, Heads, _),
+    (   (   pc_null(K)
+        ->  ord_memberchk(N, Set)
+        ;   Out = [_], Set = [_,_|_]
+        )
+    ->  maplist([J, neg(J)]>>true, Out, Lits)
+    ;   Lits = [pos(Set)]
+    ),
+    maplist(exact_item(Key, All, Heads), Lits, Items).
+
+clause_instance(K, V, Heads, Body) :-
+    pc(K, Vars0, Heads0, Body0, _),
+    copy_term(Vars0-(Heads0-Body0), V-(Heads-Body)).
+
+exact_item(Key, All, Heads, neg(J), it(Key-neg(J), [[Key-Set]], negc(K, Th, atom(H)))) :-
+    Key = K-V,
+    ord_subtract(All, [J], Set),
+    nth1(J, Heads, H),
+    extra_theta(K, V, J, Th).
+exact_item(Key, _, Heads, pos(Set), it(Key-pos(Set), [[Key-Set]], selected(K, Th, E))) :-
+    Key = K-V,
+    heads_expr(Set, Heads, E),
+    Set = [I|_],
+    extra_theta(K, V, I, Th).
+heads_expr(Is, Heads, E) :-
+    maplist([I, atom(H)]>>nth1(I, Heads, H), Is, As),
+    or_list(As, E).
+
+read_group(A, Ctx, L, I, Gs0, Gs) :-
+    nth1(I, Gs0, grp(Items, _, _)),
+    length(Items, M),
+    findall(J, between(1, M, J), Js),
+    foldl(read_item(A, Ctx, L, I), Js, Gs0, Gs).
+
+read_item(A, Ctx, L, I, J, Gs0, Gs) :-
+    nth1(I, Gs0, G0, Rest),
+    G0 = grp(Items0, S, F),
+    nth1(J, Items0, It0, ItsR),
+    (   other_reading(A, It0, It),
+        nth1(J, Items, It, ItsR),
+        G = grp(Items, S, F),
+        group_dnf(G, D),
+        included(Ctx, D, L),
+        group_dnf(G0, D0),
+        findall(X, ( member(G1, [G|Rest]), group_dnf(G1, D1), member(X, D1) ), U),
+        included(Ctx, D0, U)
+    ->  nth1(I, Gs, G, Rest)
+    ;   Gs = Gs0
+    ).
+
+%   The readings of an item, in order, except the exact one.
+other_reading(A, it(Key-neg(J), _, _), it(Key-neg(J), D, neg(atom(H)))) :-
+    Key = K-V,
+    clause_instance(K, V, Heads, _),
+    nth1(J, Heads, H),
+    H \== A,
+    atom_dnf(H, DH),
+    render(DH, E),
+    nf(neg(E), D).
+other_reading(A, it(Key-pos(Set), _, _), it(Key-pos(Set), D, E)) :-
+    Key = K-V,
+    clause_instance(K, V, Heads, _),
+    heads_expr(Set, Heads, E),
+    findall(D1, ( member(I, Set), nth1(I, Heads, H), H \== A, atom_dnf(H, D1) ), Ds),
+    length(Set, N), length(Ds, N),
+    append(Ds, D).
+other_reading(_, it(Key-pos(Set), Ex, selected(K, Th, E)), it(Key-pos(Set), D, sel(K, Th, E))) :-
+    body_dnf(Key, B),
+    group_dnf(grp([it(_, Ex, _)], [], B), D).
+
+%   The choice DNF of the worlds of an alternative.
+group_dnf(grp(Items, _, F), D) :-
+    findall(E, ( member(it(_, D1, _), Items), render(D1, E) ), Es),
+    render(F, FE),
+    and_list([FE|Es], E1),
+    nf(E1, D).
+
+%!  atom_dnf(+H, -D)
+%
+%   D is the choice DNF of the worlds where the ground atom H is true. It
+%   fails if the SLPDNF-tree for H is not complete or is too large (this is
+%   possible since the atom may not occur in the SLPDNF-tree for the query).
+
+atom_dnf(H, D) :-
+    atom_dnf_(H, R), !,
+    R = dnf(D).
+atom_dnf(H, D) :-
+    flag(slpdnf_notes, N0, N0),
+    findall(N, note_(N), Notes),
+    (   catch(call_with_inference_limit(atom_leaves(H, Cs), 2000000, LR),
+              error(slpdnf(_), _), fail),
+        LR \== inference_limit_exceeded,
+        flag(slpdnf_notes, N0, N0)
+    ->  or_list(Cs, E),
+        nf(E, D0),
+        R = dnf(D0)
+    ;   R = none
+    ),
+    retractall(sub_running(_)),
+    retractall(note_(_)),
+    forall(member(N, Notes), assertz(note_(N))),
+    assertz(atom_dnf_(H, R)),
+    R = dnf(D).
+
+atom_leaves(H, Cs) :-
+    root_node(H, Root),
+    findall(C, solve(Root, nd(_, _, C, _)), Cs).
+
+groups_expr(Gs, E) :-
+    findall(KE, ( member(G, Gs), group_dnf(G, D), render(D, KE) ), KEs),
     or_list(KEs, E).
 
-%   The sentences of a case: the remaining choice literals, then, for each
-%   clause whose conditions are stated, its (visible) body literals and
-%   "but rule c did not trigger".
-case_sentences(A, case(T, S), Ss) :-
-    exclude([Key-_]>>memberchk(Key, S), T, T1),
-    (   T1 == []
-    ->  Ss1 = []
-    ;   render([T1], E),
-        q(E, A, QE),
-        label_groups(QE, Groups, _),
-        (   Groups = [G] -> group_sentences(G, Ss1) ; Ss1 = [] )
-    ),
-    foldl(stated_sentences(A), S, Ss1, Ss).
+%   The sentences of an alternative: the readings of its choice literals and,
+%   then, for each clause whose conditions are stated, its (visible) body
+%   literals and "but rule c did not trigger". The items ¬_c a of the
+%   probabilistic facts are omitted if there is nothing else to say.
+case_sentences(A, grp(Items, S, _), Ss) :-
+    findall(R, member(it(_, _, R), Items), Rs0),
+    dedup(Rs0, Rs1),
+    exclude(hidden_reading, Rs1, Rs2),
+    partition(own_choice(A), Rs2, Own, Rs),
+    maplist(item_sentence, Rs, Ss0),
+    foldl(stated_sentences(A), S, Ss0, Ss1),
+    exclude(silent_choice, Own, Own1),
+    (   Ss1 == [], Own1 == []
+    ->  Ss = []
+    ;   maplist([negc(K, Th, H), trigger(K, Th, H)]>>true, Own, Ts0),
+        dedup(Ts0, Ts),
+        group_sentences(Ts, TSs),
+        (   TSs = [T|TSs1], S == [], Ss1 \== []
+        ->  append(Ss1, [but(T)|TSs1], Ss)
+        ;   append(Ss1, TSs, Ss)
+        )
+    ).
+
+own_choice(A, negc(_, _, atom(H))) :- H == A.
+
+silent_choice(negc(K, _, _)) :- silent_clause(K).
+
+hidden_reading(atom(H)) :- hidden_literal(pos(H)).
+hidden_reading(neg(atom(H))) :- hidden_literal(neg(H)).
+hidden_reading(negc(_, _, atom(H))) :- hidden_literal(neg(H)).
+hidden_reading(sel(_, _, atom(H))) :- hidden_literal(pos(H)).
+hidden_reading(selected(_, _, atom(H))) :- hidden_literal(pos(H)).
 
 stated_sentences(A, K-V, Ss0, Ss) :-
-    pc(K, Vars0, Heads0, Body0, _),
-    copy_term(Vars0-(Heads0-Body0), V-(Heads-Body)),
+    clause_instance(K, V, Heads, Body),
     exclude([Lit]>>( hidden_literal(Lit) ; Lit = pos(X), builtin_atom(X) ; Lit = neg(X), builtin_atom(X) ), Body, Vis),
     maplist(literal_sentence, Vis, BSs),
     (   Heads = [_]

@@ -16,7 +16,9 @@
           Explain a query (a string, e.g., "covid(p1)"). JSON contains the
           probability of the query (if it is ground) and its explanations,
           from highest to lowest probability, in natural language and as
-          AND-trees (see slpdnf:explanations/3), and the warnings.
+          AND-trees (see slpdnf:explanations/3), and the warnings. If the
+          computation is not complete (floundering or maximum depth), then
+          "complete" is false and the probability is null.
 
     Both return a JSON string. Computations are limited to a number of
     inferences (see api_inference_limit/1); at most max_explanations/1
@@ -61,12 +63,13 @@ api_explain(Text, JSON) :-
     json_string(Result, JSON).
 
 explain_query(Text, json([ ok=true, query=QS, probability=PQJ,
-                           total=N, explanations=Es ])) :-
+                           total=N, complete=Complete, explanations=Es ])) :-
     parse_query(Text, Query),
     copy_term(Query, Q1),
     numbervars(Q1, 0, _),
     format(string(QS), "~p", [Q1]),
     explanations(Query, Expls, PQ),
+    ( complete -> Complete = true ; Complete = false ),
     length(Expls, N),
     max_explanations(Max),
     take(Max, Expls, Expls1),

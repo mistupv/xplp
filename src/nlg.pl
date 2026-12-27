@@ -20,6 +20,9 @@
         otherwise "not p(t1,...,tn)".
       - ¬_c a (clause c does not select a, see Section 4): "rule c did not
         conclude that" followed by the positive sentence of a.
+      - a_c (clause c selects a): "rule c concluded that" followed by the
+        positive sentence of a (or "rule c selected ..." if the body of c
+        may be false, see slpdnf.pl, nl_groups/5).
       - a disjunction of atoms inside a conjunction (e.g., from a choice
         literal with several alternatives): "either S1 or S2 ...".
       - the "none" alternative of a clause, which has no annotation, is
@@ -31,8 +34,7 @@
 
 :- module(nlg,
           [ literal_sentence/2,       % +Lit, -Sentence
-            label_groups/2,           % +QE, -Groups
-            label_groups/3,           % +QE, -Groups, -Chance
+            label_groups/4,           % +QE, +A, -Groups, -Chance
             item_sentence/2,          % +Item, -Sentence
             group_sentences/2,        % +Items, -Sentences
             hidden_literal/1,         % +Lit
@@ -149,9 +151,9 @@ hidden_atom(A) :-
     functor(A, N, Ar),
     hidden(N/Ar).
 
-%!  label_groups(+QE, -Groups)
+%!  label_groups(+QE, +A, -Groups, -Chance)
 %
-%   Split the label q(C_a) of a negative literal into a list of
+%   Split the label q(C_a) of a negative literal \+ A into a list of
 %   alternatives (disjuncts), each one a list of items (conjuncts). Hidden
 %   items are removed, as well as the items ¬_c a where c is, in effect, a
 %   probabilistic fact (see silent_clause/1): that clause c did not
@@ -159,32 +161,44 @@ hidden_atom(A) :-
 %   (e.g., "there was no earthquake" rather than "there was no earthquake
 %   because rule c2 did not conclude that there was an earthquake").
 
-%   label_groups/3 also returns Chance = true if some alternative was
-%   omitted because of option chance(drop) (see set_nl_option/2), so that
-%   the explanation can say that the literal may also hold just by chance.
+%   Chance is true if some alternative was omitted because of option
+%   chance(drop) (see set_nl_option/2), so that the explanation can say that
+%   the literal may also hold just by chance. This predicate is used with
+%   options keep and drop; for but (the default), see slpdnf.pl, nl_groups/5.
 
-label_groups(QE, Groups) :-
-    label_groups(QE, Groups, _).
-
-label_groups(QE, Groups, Chance) :-
+label_groups(QE, A, Groups, Chance) :-
     or_items(QE, Ds),
     maplist(and_items, Ds, Groups0),
     (   nl_option(chance, drop)
-    ->  partition(chance_group, Groups0, Dropped, Groups1),
+    ->  partition(chance_group(A), Groups0, Dropped, Groups1),
         ( Dropped == [] -> Chance = false ; Chance = true )
     ;   Groups1 = Groups0,
         Chance = false
     ),
     maplist(exclude(hidden_item), Groups1, Groups2),
-    maplist(exclude(chance_item), Groups2, Groups).
+    maplist(omit_chance_items(A), Groups2, Groups).
+
+%   With options but and keep, the items ¬_c a of the probabilistic facts are
+%   only omitted if the alternative has no other items: otherwise, the other
+%   items would be shown as the only reason (e.g., for a:0.5. a:0.3 :- d.,
+%   "a is false because d is false" is wrong if the first clause selects a).
+omit_chance_items(A, G0, G) :-
+    (   \+ nl_option(chance, drop),
+        member(I, G0),
+        \+ chance_item(A, I)
+    ->  G = G0
+    ;   exclude(chance_item(A), G0, G)
+    ).
 
 %   An alternative with some ¬_c a where c is a rule whose body depends on
 %   probabilistic choices (for probabilistic facts, see chance_item/1).
-chance_group(Group) :-
-    member(negc(K, _), Group),
+chance_group(A, Group) :-
+    member(negc(K, atom(H)), Group),
+    H == A,
     \+ chance_clause(K), !.
 
-chance_item(negc(K, atom(_))) :-
+chance_item(A, negc(K, atom(H))) :-
+    H == A,
     (   nl_option(chance, drop)
     ->  chance_clause(K)
     ;   silent_clause(K)
@@ -254,22 +268,24 @@ and_items(and(A, B), L) :- !,
     append(LA, LB, L).
 and_items(top, []) :- !.
 and_items(negc(K, _, E), [negc(K, E)]) :- !.
+and_items(sel(K, _, E), [sel(K, E)]) :- !.
 and_items(E, [E]).
 
 hidden_item(atom(H)) :- hidden_atom(H).
 hidden_item(neg(atom(H))) :- hidden_atom(H).
 hidden_item(negc(_, atom(H))) :- hidden_atom(H).
+hidden_item(sel(_, atom(H))) :- hidden_atom(H).
 
 %!  group_sentences(+Items, -Sentences)
 %
 %   The sentences of an alternative (a conjunction of items) of a label.
-%   With option chance(but), the items ¬_c a (c a rule with conditions, see
-%   silent_clause/1) go last, the first of them as but(S) ("but ...") unless
-%   it is the only kind of item.
+%   With option chance(but), the items trigger(c, _, a) (¬_c a, where a is the
+%   atom whose negation is explained) go last, the first of them as but(S)
+%   ("but ...") unless it is the only kind of item.
 
 group_sentences(Items, Ss) :-
     (   nl_option(chance, but)
-    ->  partition([I]>>( I = negc(K, _), \+ silent_clause(K) ), Items, Cs, Others),
+    ->  partition([I]>>( I = trigger(_, _, _) ), Items, Cs, Others),
         maplist(item_sentence, Others, S1),
         maplist(trigger_sentence, Cs, S2),
         (   S1 \== [], S2 = [F|Rest]
@@ -279,10 +295,13 @@ group_sentences(Items, Ss) :-
     ;   maplist(item_sentence, Items, Ss)
     ).
 
-trigger_sentence(negc(K, atom(H)), S) :-
+trigger_sentence(trigger(K, Th, H), S) :-
     (   pc(K, _, [_], _, _)
-    ->  format(string(S), "rule c~w did not trigger", [K])
-    ;   item_sentence(negc(K, atom(H)), S)
+    ->  (   Th == ""
+        ->  format(string(S), "rule c~w did not trigger", [K])
+        ;   format(string(S), "rule c~w (with ~w) did not trigger", [K, Th])
+        )
+    ;   item_sentence(negc(K, Th, H), S)
     ).
 
 %!  item_sentence(+Item, -S)
@@ -294,6 +313,25 @@ item_sentence(neg(atom(H)), S) :- !,
 item_sentence(negc(K, atom(H)), S) :- !,
     pos_sentence(H, P),
     format(string(S), "rule c~w did not conclude that ~w", [K, P]).
+item_sentence(negc(K, "", E), S) :- !,
+    item_sentence(negc(K, E), S).
+item_sentence(negc(K, Th, atom(H)), S) :- !,
+    pos_sentence(H, P),
+    format(string(S), "rule c~w (with ~w) did not conclude that ~w", [K, Th, P]).
+item_sentence(sel(K, E), S) :- !,
+    item_sentence(E, P),
+    format(string(S), "rule c~w concluded that ~w", [K, P]).
+item_sentence(sel(K, "", E), S) :- !,
+    item_sentence(sel(K, E), S).
+item_sentence(sel(K, Th, E), S) :- !,
+    item_sentence(E, P),
+    format(string(S), "rule c~w (with ~w) concluded that ~w", [K, Th, P]).
+item_sentence(selected(K, Th, E), S) :- !,
+    item_sentence(E, P),
+    (   Th == ""
+    ->  format(string(S), "rule c~w selected \"~w\"", [K, P])
+    ;   format(string(S), "rule c~w (with ~w) selected \"~w\"", [K, Th, P])
+    ).
 item_sentence(or(A, B), S) :- !,
     or_items(or(A, B), Is),
     maplist(item_sentence, Is, Ss),

@@ -222,28 +222,31 @@ variable [DecidableEq AC] [Fintype AC] [DecidableEq Key] [DecidableEq AC'] [Fint
 variable {key : AC → Key} {key' : AC' → Key'}
 variable {R : Type*} [AddCommMonoid R] [CommMonoid R]
 
-/-- The success probability of a query `Q` in a program `P`: the sum of the
-probabilities of the worlds where `Q` succeeds by SLDNF-resolution. -/
-noncomputable def probSucc (key : AC → Key) (P : GProg Atom AC Key) (π : AC → R)
+open scoped Classical in
+/-- The probability of a query `Q` in a program `P`: the sum of the probabilities of the
+worlds `w` where `Q` is true, i.e., where it is true in the model `M w` of `w`. -/
+noncomputable def queryProb (key : AC → Key) (M : World key → Set Atom) (π : AC → R)
     (Q : List (Lit Atom)) : R :=
-  ∑ w ∈ Finset.univ.filter (fun w : World key => Succ key P w Q), worldProb π w
+  ∑ w ∈ Finset.univ.filter (fun w : World key => Holds (M w) Q), worldProb π w
 
 /-- **Corollary 4.4**: if the SLPDNF-tree for `Q` is finite and computes the choice
 expressions `E = [C₁, …, Cₙ]` in its successful leaves, then
 `P(Q) = ∑_{ω ∈ ⟦C₁ ∨ … ∨ Cₙ⟧} P(ω) = P_{trp(P)}(trc(C₁ ∨ … ∨ Cₙ))`. -/
 theorem prob_query {P : GProg Atom AC Key} {simp : ChoiceExpr AC → ChoiceExpr AC}
-    (hs : IsSimplifier key simp) {Q : List (Lit Atom)} {E : List (ChoiceExpr AC)}
+    (hs : PreservesWorlds key simp) {M : World key → Set Atom}
+    (hM : ∀ w, IsSupported key P w (M w)) {Q : List (Lit Atom)} {E : List (ChoiceExpr AC)}
     (h : Eval key P simp Q .top E) (cr : Corr key key') {π : AC → R} {π' : AC' → R}
     (hπ : ∀ α, π' (cr.e α) = π α) :
-    probSucc key P π Q = probExpr key π (orList E) ∧
-      probSucc key P π Q = probQuery key' π' (trc cr (orList E)) := by
-  have h1 : probSucc key P π Q = probExpr key π (orList E) := by
-    have h0 : Finset.univ.filter (fun w : World key => Succ key P w Q) =
+    queryProb key M π Q = probExpr key π (orList E) ∧
+      queryProb key M π Q = probQuery key' π' (trc cr (orList E)) := by
+  have h1 : queryProb key M π Q = probExpr key π (orList E) := by
+    have h0 : Finset.univ.filter (fun w : World key => Holds (M w) Q) =
         Finset.univ.filter (fun w : World key => w ∈ exprWorlds key (orList E)) := by
       ext w
       simp only [Finset.mem_filter, Finset.mem_univ, true_and]
-      rw [mem_exprWorlds_orList, slpdnf_sound_complete hs h w]
-    unfold probSucc probExpr
+      rw [mem_exprWorlds_orList, eval_worlds hs (hM w) h]
+      simp
+    unfold queryProb probExpr
     rw [h0]
   exact ⟨h1, h1.trans (trc_correct cr hπ (orList E)).symm⟩
 

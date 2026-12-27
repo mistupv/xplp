@@ -9,12 +9,17 @@
       paper   the examples of the paper (probabilities, choice expressions,
               expl, the labels of Figure 3, Example 3.16, the labels of
               the AND-trees in Section 4)
+      selection  delayed negative literals and floundering
       simp    properties (S1) and (S2) of simp (Definition 3.13) and
               omega_gamma(C) = [[C]] (Lemmas 3.9 and 3.10) on random choice
               expressions, checked by evaluating them in every world
       worlds  SLPDNF against brute-force enumeration of the possible worlds
               (P(Q) and Theorem 3.18, world by world) on the examples and on
-              random acyclic programs
+              random acyclic programs; the labels and the sentences of the
+              explanations are also checked in every world
+
+    For the tests with more random programs of Section 5 of the paper, see
+    random_tests.pl.
 */
 
 :- use_module('../src/slpdnf').
@@ -22,6 +27,7 @@
 :- use_module('../src/choice').
 :- use_module('../src/lpad').
 :- use_module(random_lpad).
+:- use_module(checks).
 :- use_module('../src/nlg').
 :- use_module('../src/api').
 :- use_module(library(plunit)).
@@ -41,8 +47,6 @@ example(Name) :-
     test_dir(Dir),
     atomic_list_concat([Dir, '/../examples/', Name, '.pl'], File),
     load_lpad(File).
-
-approx(X, Y) :- abs(X - Y) < 1.0e-9.
 
 label_of(Atom, S) :-                       % C_a for \+ Atom, as a string
     proofs(Atom, Ps),
@@ -200,6 +204,46 @@ test(chance_reason) :-
     nl_output(covid_ann, \+ covid(p2), Out),
     once(sub_string(Out, _, _, _, "p2 does not have covid-19 because\n      the PCR test of p2 was positive\n      but rule c1 did not trigger\n")).
 
+%   An atom H is only used to describe the choice of a clause if this
+%   preserves the worlds of the proof; otherwise, the clause is mentioned.
+nl_text(Program, Query, Out) :-
+    load_lpad_string(Program),
+    with_output_to(string(Out), explain_nl(Query)).
+
+test(clause_identity) :-
+    nl_text("a:0.5 ; b:0.5.\nb:0.6.\n", \+ a, Out1),
+    once(sub_string(Out1, _, _, 0, "   not a because\n      rule c1 concluded that b\n")),
+    and_tree_text("a:0.5 ; b:0.5.\nb:0.6.\n", \+ a, T1),
+    once(sub_string(T1, _, _, _, "¬a   ⇐  b_c1\n")),
+    nl_text("a:0.5 ; b:0.5.\n", \+ a, Out2),
+    once(sub_string(Out2, _, _, 0, "   not a because\n      b\n")).
+
+test(clause_identity_negated) :-
+    P = "d:0.7.\nd:0.2.\na :- d.\n",
+    nl_text(P, \+ a, Out1),
+    once(sub_string(Out1, _, _, 0, "   not a because\n      not d\n")),
+    and_tree_text(P, \+ a, T1),
+    once(sub_string(T1, _, _, _, "¬a   ⇐  ¬_c1 d ∧ ¬_c2 d\n")),
+    %   the first clause is a relevant reason too
+    nl_text("a:0.5.\nd:0.6.\na:0.3 :- d.\n", \+ a, Out2),
+    once(sub_string(Out2, _, _, _, "   not a because\n      not d\n      but rule c1 did not trigger\n")).
+
+%   A choice literal with all the heads of a clause, but not "none".
+test(disjunction_of_heads) :-
+    P = "b:0.3 ; c:0.3.\na :- \\+ b, \\+ c.\n",
+    nl_text(P, \+ a, Out),
+    once(sub_string(Out, _, _, 0, "   not a because\n      either b or c\n")).
+
+%   Two proofs that only differ in the clause used for an atom.
+test(twin_clauses) :-
+    nl_text("a:0.5.\na:0.4.\n", a, Out),
+    once(sub_string(Out, _, _, _, "(probability 0.5):\n   a (rule c1)\n")),
+    once(sub_string(Out, _, _, _, "(probability 0.4):\n   a (rule c2)\n")).
+
+and_tree_text(Program, Query, Out) :-
+    load_lpad_string(Program),
+    with_output_to(string(Out), explain(Query)).
+
 %   nl_chance(drop): the cases where a rule did not conclude the atom by
 %   chance are omitted.
 test(chance_cases, [ setup(set_slpdnf_option(nl_chance, drop)),
@@ -293,9 +337,50 @@ test(errors) :-
 test(depth_limit) :-
     api_load("p :- p.", _),
     api_explain("p", J),
-    once(sub_string(J, _, _, _, "maximum depth")).
+    once(sub_string(J, _, _, _, "maximum depth")),
+    once(sub_string(J, _, _, _, "\"probability\":null,\"total\":0,\"complete\":false")),
+    api_load("p :- p. q :- \\+ p.", _),
+    api_explain("q", J2),
+    once(sub_string(J2, _, _, _, "\"ok\":false,\"error\":\"SLPDNF: \\\\+ p cannot be evaluated")).
 
 :- end_tests(api).
+
+/*  Selection rule and floundering */
+
+:- begin_tests(selection).
+
+%   A nonground negative literal is delayed.
+test(delayed_negation) :-
+    load_lpad_string("dom(a).\nr(a):0.5.\nq :- \\+ r(X), dom(X).\n"),
+    prob(q, P1), approx(P1, 0.5),
+    prob(\+ q, P2), approx(P2, 0.5).
+
+%   No probability is given if the computation is not complete.
+test(floundering, [error(slpdnf(incomplete(neg(q), [floundered(neg(r(_)))])))]) :-
+    load_lpad_string("r(a):0.5.\nq :- \\+ r(X).\n"),
+    prob(\+ q, _).
+
+test(floundering_main, [error(slpdnf(incomplete(query, [floundered(neg(r(_)))])))]) :-
+    load_lpad_string("r(a):0.5.\nq :- \\+ r(X).\n"),
+    silently(prob(q, _)).
+
+test(depth, [error(slpdnf(incomplete(neg(p), [depth_exceeded(_)])))]) :-
+    load_lpad_string("p :- p.\nq :- \\+ p.\n"),
+    prob(q, _).
+
+%   The new simplification function detects this inconsistency, which was
+%   not detected by the rewrite rules of the conference paper.
+test(pruned_loop) :-
+    load_lpad_string("a:0.3 ; b:0.3 ; c:0.4.\np :- \\+ a, \\+ b, \\+ c, p.\n"),
+    prob(p, P), approx(P, 0.0).
+
+silently(Goal) :-
+    setup_call_cleanup(
+        asserta((user:message_hook(_, warning, _) :- true), Ref),
+        Goal,
+        erase(Ref)).
+
+:- end_tests(selection).
 
 /*  simp on random expressions */
 
@@ -355,11 +440,6 @@ test(not_alpha1_and_not_alpha2) :-              % the example after Prop. 3.15
 
 /*  SLPDNF vs possible worlds */
 
-check_ok(Q) :-
-    check_query(Q, result(_, PB, PS, Bad)),
-    Bad == 0,
-    approx(PB, PS).
-
 :- begin_tests(worlds, [cleanup(set_choice_option(merge, false))]).
 
 test(examples, [forall(member(Ex-Q,
@@ -380,59 +460,21 @@ test(examples, [forall(member(Ex-Q,
     example(Ex),
     check_ok(Q).
 
-%   The labels of negative literals, in every presentation mode, keep the
-%   choice expression of each proof (label_form and label_context).
-labels_ok(Q) :-
-    slpdnf_leaves(Q, Leaves),
-    forall(member(leaf(_, C, Tr, _), Leaves),
-           ( slpdnf:proof_labels(Tr, Labels),
-             findall(AC, member(rs(_, pos(_), prob(AC), _), Tr), ACs),
-             pairs_values(Labels, Ls),
-             append(ACs, Ls, Es),
-             and_list(Es, E),
-             equivalent(E, C),
-             %   the cases of the natural language explanations (nl_chance(but))
-             slpdnf:proof_cases(Tr, Labels, Cases),
-             findall(CE, ( member(_-Cs, Cases), slpdnf:cases_expr(Cs, CE) ), CEs),
-             findall(L, ( member(Id-L, Labels), \+ memberchk(Id-_, Cases) ), Ls2),
-             append([ACs, CEs, Ls2], Es2),
-             and_list(Es2, E2),
-             equivalent(E2, C) )).
-
-random_program_ok(Seed, Merge) :-
-    set_choice_option(merge, Merge),
-    tmp_file(lpad, File0),
-    atom_concat(File0, '.pl', File),
-    random_program(File, Seed),
-    load_lpad(File),
-    forall(( member(P, [q0,q1,r0,r1,r2,s0,s1,s2,t0,t1]),
-             member(X, [a, b]),
-             Q =.. [P, X],
-             world_count(Q, N),
-             N =< 20000 ),
-           check_ok(Q)),
-    delete_file(File).
-
 test(random_programs, [forall(between(1, 100, Seed))]) :-
-    random_program_ok(Seed, false).
+    set_choice_option(merge, false),
+    random_program_check(Seed, 20000, Q, check_ok(Q)).
 
 test(random_programs_merge, [forall(between(1, 100, Seed))]) :-
-    random_program_ok(Seed, true).
+    set_choice_option(merge, true),
+    random_program_check(Seed, 20000, Q, check_ok(Q)).
 
-%   The labels of random programs, for positive and negated queries.
+%   The labels and the sentences of the explanations of random programs, for
+%   positive and negated queries.
 test(random_labels, [forall(between(1, 40, Seed))]) :-
     set_choice_option(merge, false),
-    tmp_file(lpad, File0),
-    atom_concat(File0, '.pl', File),
-    random_program(File, Seed),
-    load_lpad(File),
-    forall(( member(P, [q0,q1,r0,r1,r2,s0,s1,s2,t0,t1]),
-             member(X, [a, b]),
-             Q =.. [P, X],
-             world_count(Q, N),
-             N =< 20000 ),
-           ( labels_ok(Q), labels_ok(\+ Q) )),
-    delete_file(File).
+    random_program_check(Seed, 20000, Q,
+                         ( labels_ok(Q), labels_ok(\+ Q),
+                           sentences_ok(Q, 2000), sentences_ok(\+ Q, 2000) )).
 
 test(label_modes, [forall(( member(Ex-Q,
         [ alarm-calls(john), alarm-(\+ calls(mary)),
@@ -447,7 +489,8 @@ test(label_modes, [forall(( member(Ex-Q,
     example(Ex),
     set_slpdnf_option(label_form, F),
     set_slpdnf_option(label_context, B),
-    labels_ok(Q).
+    labels_ok(Q),
+    sentences_ok(Q, 2000).
 
 :- end_tests(worlds).
 
