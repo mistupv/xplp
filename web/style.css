@@ -76,10 +76,19 @@ main {
   margin-bottom: 0.6rem;
 }
 
-.examples { color: var(--muted); font-size: 0.9rem; }
-select { margin-left: 0.3rem; font: inherit; }
+.examples {
+  display: flex;
+  align-items: center;
+  min-width: 0;                  /* the menu shrinks in narrow windows */
+  margin-left: 1rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+select { margin-left: 0.3rem; min-width: 0; font: inherit; }
 
+#editor { position: relative; --gutter: 3.1rem; }
 textarea {
+  display: block;
   width: 100%;
   min-height: 24rem;
   resize: vertical;
@@ -87,9 +96,33 @@ textarea {
   font-size: 13px;
   line-height: 1.5;
   padding: 0.6rem;
+  padding-left: calc(var(--gutter) + 0.5rem);
   border: 1px solid var(--border);
   border-radius: 6px;
   tab-size: 4;
+}
+
+/* The labels (c1), (c2), ... of the loaded clauses, at the left of the text */
+#gutter {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 1px;
+  width: var(--gutter);
+  overflow: hidden;
+  pointer-events: none;
+  background: #f3f5f7;
+  border-right: 1px solid var(--border);
+  border-radius: 5px 0 0 5px;
+}
+#labels span {
+  position: absolute;
+  right: 0.35rem;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--accent);
 }
 
 button {

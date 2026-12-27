@@ -10,7 +10,8 @@
       api_load(+ProgramText, -JSON)
           Load a program (a string). JSON contains the number of
           probabilistic and normal clauses, the loaded clauses (with their
-          labels c1, c2, ...) and the warnings, or an error message.
+          labels c1, c2, ...), the lines of the text where the clauses c1,
+          c2, ... start, and the warnings, or an error message.
 
       api_explain(+QueryText, -JSON)
           Explain a query (a string, e.g., "covid(p1)"). JSON contains the
@@ -48,13 +49,14 @@ api_load(Text, JSON) :-
     json_string(Result, JSON).
 
 load_program(Text, json([ok=true, probabilistic=NP, normal=NN,
-                          clauses=Clauses])) :-
+                          clauses=Clauses, lines=Lines])) :-
     load_lpad_string(Text),
     aggregate_all(count, lpad:pc(_,_,_,_,_), NP),
     aggregate_all(count, lpad:rule(_,_,n), NN),
     with_output_to(string(Listing), list_lpad),
     split_string(Listing, "\n", "", Lines0),
-    exclude(==(""), Lines0, Clauses).
+    exclude(==(""), Lines0, Clauses),
+    findall(L, pc_line(_, L), Lines).
 
 %!  api_explain(+Text, -JSON)
 

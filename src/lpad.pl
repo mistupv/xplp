@@ -65,6 +65,7 @@
             pc_alt_prob/3,            % +K, +I, -P
             pc/5,                     % ?K, ?Vars, ?Heads, ?Body, ?Names
             pc_probs/3,               % ?K, ?Probs, ?Null
+            pc_line/2,                % ?K, ?Line
             rule/3,                   % ?Head, ?Body, ?Kind
             annotation/4,             % ?Kind, ?Atom, ?VarNames, ?Sentence
             hidden/1,                 % ?Name/Arity
@@ -77,7 +78,7 @@
 
 :- op(600, xfx, user:(::)).                 % ProbLog syntax: p::h
 
-:- dynamic rule/3, pc/5, pc_probs/3, defined/1, pc_counter/1,
+:- dynamic rule/3, pc/5, pc_probs/3, pc_line/2, defined/1, pc_counter/1,
            annotation/4, hidden/1.
 
 %!  clear_lpad
@@ -88,6 +89,7 @@ clear_lpad :-
     retractall(rule(_,_,_)),
     retractall(pc(_,_,_,_,_)),
     retractall(pc_probs(_,_,_)),
+    retractall(pc_line(_,_)),
     retractall(defined(_)),
     retractall(annotation(_,_,_,_)),
     retractall(hidden(_)),
@@ -197,10 +199,16 @@ read_clauses(S) :-
     read_term(S, T, [variable_names(VN), term_position(Pos)]),
     (   T == end_of_file
     ->  true
-    ;   catch(add_clause(T, VN),
+    ;   stream_position_data(line_count, Pos, Line),
+        pc_counter(K0),
+        catch(add_clause(T, VN),
               E,
-              ( stream_position_data(line_count, Pos, Line),
-                throw(error(lpad_syntax(E), context(line(Line), _))) )),
+              throw(error(lpad_syntax(E), context(line(Line), _)))),
+        pc_counter(K),
+        (   K > K0
+        ->  assertz(pc_line(K, Line))           % clause c_K starts at Line
+        ;   true
+        ),
         read_clauses(S)
     ).
 

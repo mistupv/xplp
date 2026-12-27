@@ -36,6 +36,7 @@ const EXAMPLES = [
 
 let swipl = null;          // the Prolog engine
 let loadedText = null;     // the program text that is currently loaded
+let loadedLines = [];      // the lines where the clauses c1, c2, ... start
 
 const $ = (id) => document.getElementById(id);
 
@@ -103,6 +104,8 @@ async function init() {
   });
   sel.addEventListener("change", () => selectExample(+sel.value));
   $("program").addEventListener("input", updateLoadState);
+  $("program").addEventListener("scroll", scrollLabels);
+  new ResizeObserver(showLabels).observe($("program"));
   $("load").addEventListener("click", () => loadProgram());
   $("query-form").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -142,6 +145,7 @@ async function selectExample(i) {
     const resp = await fetch(EXAMPLES_DIR + ex.file, { cache: "no-cache" });
     if (!resp.ok) throw new Error(resp.status);
     $("program").value = await resp.text();
+    $("program").scrollTop = 0;
   } catch (err) {
     message($("program-messages"), "error", `Cannot fetch ${ex.file}`);
     return;
@@ -177,6 +181,63 @@ function updateLoadState() {
   } else {
     state.textContent = "Loaded.";
   }
+  showLabels();
+}
+
+/* The labels (c1), (c2), ... of the clauses are shown at the left of the
+   program, next to the line where each clause starts, as long as the text of
+   the editor is the loaded program. Since long lines are wrapped, the
+   position of each line is computed using a hidden copy of the text with the
+   same layout. */
+
+function showLabels() {
+  const ta = $("program");
+  const box = $("labels");
+  const labels = new Map();                  // line -> labels of its clauses
+  if (loadedText !== null && ta.value === loadedText) {
+    loadedLines.forEach((line, i) => {
+      labels.set(line, (labels.get(line) || []).concat(`c${i + 1}`));
+    });
+  }
+  const spans = [...labels].map(([line, cs]) => {
+    const s = el("span", null, `(${cs.join(",")})`);
+    s.dataset.line = line;
+    return s;
+  });
+  box.replaceChildren(...spans);
+  // The column only gets wider if some label does not fit.
+  $("editor").style.removeProperty("--gutter");
+  const width = Math.max(0, ...spans.map((s) => s.offsetWidth)) + 12;
+  if (width > $("gutter").offsetWidth) $("editor").style.setProperty("--gutter", `${width}px`);
+  if (spans.length === 0) return;
+
+  const copy = el("div");
+  const style = getComputedStyle(ta);
+  ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "tabSize",
+    "paddingTop", "paddingRight", "paddingLeft"].forEach((p) => { copy.style[p] = style[p]; });
+  Object.assign(copy.style, {
+    position: "absolute", visibility: "hidden", top: "0", left: "0",
+    width: `${ta.clientWidth}px`, boxSizing: "border-box",
+    whiteSpace: "pre-wrap", overflowWrap: "break-word",
+  });
+  loadedText.split("\n").forEach((line) => copy.append(el("div", null, line || "\u200b")));
+  document.body.append(copy);
+  spans.forEach((s) => { s.style.top = `${copy.children[s.dataset.line - 1].offsetTop}px`; });
+  copy.remove();
+  scrollLabels();
+}
+
+// After loading a program, scroll to its first clause if no label is visible
+// (e.g., because of the annotations at the beginning of the program).
+function revealLabels() {
+  const ta = $("program");
+  const tops = [...$("labels").children].map((s) => parseFloat(s.style.top));
+  const visible = (y) => y >= ta.scrollTop && y < ta.scrollTop + ta.clientHeight - 20;
+  if (tops.length > 0 && !tops.some(visible)) ta.scrollTop = Math.min(...tops) - 30;
+}
+
+function scrollLabels() {
+  $("labels").style.transform = `translateY(${-$("program").scrollTop}px)`;
 }
 
 /* Loading a program */
@@ -200,6 +261,7 @@ async function loadProgram() {
     (res.warnings || []).forEach((w) => message(msgs, "warning", w));
     message(msgs, "error", res.error);
     loadedText = null;
+    loadedLines = [];
     $("clauses-box").hidden = true;
     updateLoadState();
     setStatus("Error in the program", "error");
@@ -208,6 +270,7 @@ async function loadProgram() {
     return false;
   }
   loadedText = text;
+  loadedLines = res.lines;
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   message(msgs, "info", `Program loaded at ${now()}: ` +
     `${plural(res.probabilistic, "probabilistic clause")} and ` +
@@ -216,6 +279,7 @@ async function loadProgram() {
   $("clauses").textContent = res.clauses.join("\n");
   $("clauses-box").hidden = false;
   updateLoadState();
+  revealLabels();
   setStatus("Ready");
   setBusy(false);
   flash(msgs);

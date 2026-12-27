@@ -344,6 +344,11 @@ test(load_and_explain) :-
          "{\"text\":\"p1 was not protected\",\"or\":[[\"p1 didn't wear an FFP2 mask\",\"p1 was not vaccinated\"],")),
     once(sub_string(J2, _, _, _, "\"label\":\"¬ffp2(p1) ∧ ¬vaccinated(p1) ∨ ")).
 
+%   The lines where the clauses c1, c2, ... start (shown in the web page).
+test(clause_lines) :-
+    api_load("% x\na:0.5. 0.2::b.\n\nc :- a.\n  d(X):0.1 :-\n    e(X).\ne(1).\n", J),
+    once(sub_string(J, _, _, _, "\"lines\":[2,2,5]")).
+
 test(nonground_query) :-
     example_text(covid_ann, T),
     api_load(T, _),

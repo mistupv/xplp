@@ -239,7 +239,8 @@ heads:0.5.                       % probabilistic fact (or 0.5::heads.)
 protected(X) :- ffp2(X).         % normal clause
 ```
 
-* Probabilistic clauses are labeled c1, c2, ... in order of appearance.
+* Probabilistic clauses are labeled c1, c2, ... in order of appearance. The web
+  interface shows these labels next to the clauses once the program is loaded.
 * If the probabilities of a clause add up to less than 1, an extra
   alternative (`none` in the paper) is added as the last one: for c1 above,
   (c1,θ,2) is the `none` alternative.
